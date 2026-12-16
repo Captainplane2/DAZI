@@ -1,0 +1,44 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+application-local.yml
+application-prod.yml
+*.pem
+*.key
+*.jks
+*.keystore
+
+# Java / Maven / Gradle
+target/
+build/
+.gradle/
+*.jar
+*.war
+*.class
+hs_err_pid*
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+*.local
+
+# Capacitor / Android
+android/app/build/
+android/.gradle/
+android/local.properties
+*.apk
+*.aab
+
+# Uploads & Logs
+uploads/
+logs/
+*.log
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
