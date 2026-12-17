@@ -1,0 +1,27 @@
+:root {
+  --dz-primary: #ff6b3d;
+  --dz-page-bg: #f7f8fa;
+  /* Vant 4 主题覆盖 */
+  --van-primary-color: #ff6b3d;
+  --van-tabbar-item-active-color: #ff6b3d;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  color: #323233;
+  background: var(--dz-page-bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
