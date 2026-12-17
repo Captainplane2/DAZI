@@ -31,8 +31,12 @@
 4. **并发与防死锁红线**：
    - 报名乐观锁 SQL 必须将满员状态判断写在人数自增之前，并附加 `start_time > NOW()`；
    - 信用分冻结仅在 `change_val < 0 && new_score < 40` 时触发 7 天冻结，正向加分绝不触发重冻。
-5. **测试接缝纪律**：后端统一从 HTTP/WS 高层入口直连测试 MySQL/Redis 验证外部行为，仅保留 `ReportVerifier`、`EmailSender`、`Clock` 三个外缘测试接缝，禁止测试中使用 `Thread.sleep`。
-6. **密钥与隐私安全**：严禁提交真实服务器 IP、高德 `key`/`securityJsCode`、SMTP 授权码、JWT/AES 密钥与数据库密码，统一通过 `.env.example` 占位。
+5. **数据库与部署红线（宿主机/宝塔直连，不用 Docker）**：
+   - 生产服务器已运行 Ubuntu 22 + 宝塔面板 + OpenJDK 17.0.21 + Nginx 1.28.0 + **MySQL 5.7.43**，仅需补装轻量 Redis（限 `maxmemory 64mb`）并开启 2GB Swap，**不引入 Docker**；
+   - `deploy/dageban.sql` 头部必须写幂等建库语句 `CREATE DATABASE IF NOT EXISTS dageban DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; USE dageban;`，全库排序规则统一使用 **`utf8mb4_unicode_ci`**，严禁使用 MySQL 8.0 独有的 `utf8mb4_0900_ai_ci`、`WITH` CTE 或窗口函数；
+   - **本地构建铁律**：严禁在 2 核 2G 服务器上执行 `mvn package` 或 `npm run build`，统一在本地构建生成 `dageban.jar` 与 `dist/` 上传部署；Java 启动参数限定 `-Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k`。
+6. **测试接缝纪律**：后端统一从 HTTP/WS 高层入口直连测试 MySQL（5.7+ 兼容）与 Redis 验证外部行为，仅保留 `ReportVerifier`、`EmailSender`、`Clock` 三个外缘测试接缝，禁止测试中使用 `Thread.sleep`。
+7. **密钥与隐私安全**：严禁提交真实服务器 IP、个人域名、高德 `key`/`securityJsCode`、SMTP 授权码、JWT/AES 密钥与数据库密码，统一通过 `.env.example` 占位。
 
 ---
 
