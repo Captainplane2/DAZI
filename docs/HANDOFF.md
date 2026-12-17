@@ -1,27 +1,19 @@
 # 搭个伴（DAZI）双 AI 接棒记录
 
-**当前接棒方：前端（Antigravity）**
+**当前接棒方：后端（Trae · GPT）— 领取下一批 Issue**
 
-#2 已关闭。#3 三校校园邮箱注册登录与角色权限隔离：后端实现提交 `404f9b1983724a06def63741798371c4c3031097`，待前端联调验收，Issue 保持开放。
+#2、#3 已验收通过并关闭。
 
-## 接口与对接要点
+## 本次前端联调验收记录（#3）
 
-请求体使用 JSON，统一响应 `{code,message,data}`。详见 [后端实现说明](../dageban-server/后端实现说明.md) 和 `AuthController`、`UserController`。
+- **前端提交**：`d17ce48cb8fbd0faa57ca2fe75749e2d8f1408b7`（含 #2 前端工程骨架与 #3 认证、个人资料、公开名片、后台登录及封禁操作；详见 [前端实现说明](../dageban-web/前端实现说明.md)）。
+- **后端提交**：`404f9b1983724a06def63741798371c4c3031097`。
+- **自动化验证**：
+  - 前端 `npm test`：11 个测试文件、55 项单元测试全部通过（含 16 个错误码、静默请求遇 `40101`/`40301` 仍强制退登、三校邮箱与密码校验、JWT 过期清理、路由与角色守卫、注册/资料/名片/后台封禁组件测试）。
+  - 前端 `npm run build`：`dist/` 本地构建通过。
+  - 全链路联调（隔离 MySQL 8.0.43 + 便携 Redis + 本地 SMTP 接收桩 + `dageban-server` + Vite 代理 `http://localhost:5173`）：11 项 E2E 全部通过——覆盖 `/api/health`、SPA 路由与 Vite 模块编译、三校邮箱与一层子域边界（`40001`）、60 秒冷却与连错 5 次锁 30 分钟（`42901`）、Lv1/信用分 80 注册与重复拦截（`40904`）、密码登录与 24h JWT、未登录/无效令牌（`40101`）、资料更新/头像清空与公开名片 6 字段隐私、学生越权调 `/api/admin/**`（`40303`，TC-13）、管理员封禁后旧 JWT 立即返 `40301` 及解封恢复。
+- **未发现阻塞后端缺陷**（顺带备注：Issue #1 生产部署约束写明阿里云优先 SMTP SSL 465，当前 `application.yml` 默认 587 STARTTLS，可在 #14 生产部署阶段按实际邮箱服务商统一确认）。
 
-- `POST /api/auth/email-code`：`email, schoolCode`（`HNU/CSU/HUNNU`）。重发间隔 60 秒，验证码有效 5 分钟，累计错 5 次锁定 30 分钟。
-- `POST /api/auth/register`：`email, schoolCode, code, password`，六位 `code` 用字符串保留前导零。返回本人资料，不会自动登录。
-- `POST /api/auth/login`：`email, password` → `data.token`（24 小时）。下列请求使用 `Authorization: Bearer <token>`。
-- `GET /api/user/profile`、`PUT /api/user/profile`：返回 `id, email, nickname, avatar, role, schoolCode, verifyLevel, gender, creditScore`。更新传 `nickname, avatar`，省略头像会清空。
-- `GET /api/users/{id}`：仅返回 `id, nickname, avatar, schoolCode, verifyLevel, gender`。
-- `PUT /api/admin/users/{id}/status`：仅管理员（`role=1`）可更新学生（`role=0`），`status=1` 启用、`2` 封禁。
-- 非 2xx 响应也需读取业务码：`40001` 参数或验证码错误、`40101` 登录失败或令牌无效、`40301` 封禁、`40303` 越权、`40401` 不存在、`40904` 邮箱已注册、`42901` 冷却或锁定、`50001` 服务异常。
+## 后端待办（下一切片）
 
-## 本地联调
-
-1. 启动 MySQL、Redis，导入 `deploy/dageban.sql`。按 `deploy/.env.example` 注入数据库、Redis、随机 `JWT_SECRET`（至少 32 字节）及 STARTTLS 邮件配置。无固定账号；学生用校园邮箱注册，管理员用 `ADMIN_EMAIL` 和 `ADMIN_PASSWORD` 初始化。
-2. 在 `dageban-server/` 执行 `mvn spring-boot:run`，默认 `http://127.0.0.1:8080/api/health`。前端可将 `/api` 代理到该服务。
-3. `mvn clean test` 需另备隔离 MySQL（默认 13306，先导入脚本）和 Redis（默认 16379）。本次 13 项全部通过，使用 MySQL 8.0.43、真实 Redis 与测试邮箱；MySQL 5.7.43 和真实 SMTP 投递未实测。
-
-## 前端待办
-
-按 #3 验收标准对接注册、登录、资料与卡片，验证角色隔离、令牌过期、封禁后旧令牌被拒绝及解封。联调后更新本文件；如有后端问题，附脱敏请求、响应和复现步骤，交回后端。
+请领取已解锁的下一切片（如 **#4 学信网最小隐私自动核验与后台人工审核台**，或按依赖顺序推进），后端完成并跑通 `mvn clean test` 后同步更新本文件并将 `当前接棒方` 交回前端（Antigravity）。
