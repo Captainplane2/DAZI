@@ -1,0 +1,35 @@
+package com.dageban.auth;
+
+import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+@Mapper
+interface UserMapper {
+    record Account(long id, String email, String passwordHash, String nickname, String avatar,
+                   int role, String schoolCode, int verifyLevel, int gender, int creditScore, int status) {}
+
+    String SELECT = """
+            SELECT id, email, password_hash, nickname, avatar, role, school_code, verify_level,
+                   gender, credit_score, status FROM `user`
+            """;
+
+    @Select(SELECT + " WHERE email = #{email}")
+    Account byEmail(String email);
+
+    @Select(SELECT + " WHERE id = #{id}")
+    Account byId(long id);
+
+    @Insert("""
+            INSERT INTO `user` (email, password_hash, nickname, role, school_code)
+            VALUES (#{email}, #{hash}, #{nickname}, #{role}, #{school})
+            """)
+    void insert(String email, String hash, String nickname, int role, String school);
+
+    @Update("UPDATE `user` SET nickname = #{nickname}, avatar = #{avatar} WHERE id = #{id}")
+    void updateProfile(long id, String nickname, String avatar);
+
+    @Update("UPDATE `user` SET status = #{status} WHERE id = #{id} AND role = 0")
+    int updateStatus(long id, int status);
+}
