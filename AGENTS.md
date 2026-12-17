@@ -47,3 +47,24 @@
 3. **前端接棒**：由前端 AI 直接读取后端最新 Controller/DTO，完成 `dageban-web/` 页面与接口对接，启动前后端完成该切片的联调。
 4. **逐条验收**：对照该 Issue 下的 `Acceptance criteria` 逐项验证并打勾（`- [x]`）。
 5. **关闭解锁**：推送代码至 `main` 并关闭该 Issue（可在 commit 中写 `Closes #<编号>` 自动关闭），GitHub 将自动解除后续依赖切片的阻塞状态。**父 Issue `#1` 在 13 个子切片全部完成前保持 `Open`。**
+
+---
+
+## 5. 双 AI 文件接棒协议（`docs/HANDOFF.md`）
+
+为减少人工传话，前后端两个 AI 通过仓库固定文件 **`docs/HANDOFF.md`** 自动交接（所有内容用中文书写）：
+
+1. **交棒规则（每次完工自动写，无需用户提醒）**：
+   - 后端 AI（Trae · GPT）每完成一个切片或一个批次并跑通 `mvn test` 后，**必须同步覆写更新 `docs/HANDOFF.md`**，写明：
+     - 本次完成的 GitHub Issue 编号与最新 commit SHA；
+     - 新增/变更的 REST 接口路径、核心请求/响应 DTO 字段与错误码说明（或指向已导出的 `docs/openapi.json`）；
+     - 本地启动命令与测试账号/环境提示；
+     - 明确注明 `当前接棒方：前端（Antigravity）` 及待前端对接的事项。
+   - 前端 AI（Antigravity）每完成对应前端联调验收后，同样更新 `docs/HANDOFF.md`：若发现后端缺陷，写明复现步骤、接口入参与报错日志，并将 `当前接棒方` 设为 `后端（Trae · GPT）`；若全部验收通过，则勾选并关闭对应 GitHub Issue，将 `当前接棒方` 设为 `后端（Trae · GPT）— 领取下一批 Issue`。
+2. **极简口令触发**：
+   - 当用户仅输入 **「接棒」**（或「读 HANDOFF」）时，当前 AI 必须自动执行：
+     1. 读取 `docs/HANDOFF.md` 与 `git log -n 5 --stat`；
+     2. 读取对方刚提交的关键代码变更（前端只读 `dageban-server/` Controller/DTO，后端读前端反馈的复现信息）；
+     3. 直接按对应 GitHub Issue 的验收标准开工，无需用户复述上下文。
+3. **不重复大段粘贴**：已在 Issue `#1`、具体切片 Issue 或代码/commit 中记录的内容只写引用（如 `#2`、类名/接口路径），`docs/HANDOFF.md` 始终保持精炼可读。
+
