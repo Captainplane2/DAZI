@@ -1,0 +1,11 @@
+搭个伴后端部署说明
+
+数据库：在宝塔 MySQL 5.7.43 导入 dageban.sql，脚本会幂等创建 dageban 数据库与 13 张业务表；重复导入不会清空已有数据。
+
+应用：在本地使用 Java 17 和 Maven 执行 mvn test、mvn package，上传生成的 JAR 并命名为 /opt/dageban/dageban.jar。服务器不执行 Maven 构建。将 .env.example 复制到 /etc/dageban/.env 并填写部署环境凭据，设置仅服务账号可读权限；凭据不得提交版本库。
+
+服务：systemd 安装 dageban.service 后启用。宝塔 Java 项目可采用同一 JAR 和 JVM 参数：-Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k。
+
+Redis：宿主机直接安装 Redis，使用 redis.conf 的 64MB 上限；不使用 Docker。Ubuntu 22 可由管理员按需配置 2GB Swap。
+
+Nginx：在宝塔站点配置中合并 nginx-site.conf 的 API 与 WebSocket 反代段，替换站点域名和 HTTPS 证书配置。前端静态资源由前端部署流程提供。
