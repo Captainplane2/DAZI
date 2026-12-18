@@ -39,4 +39,22 @@ class GatheringController {
     ApiResponse<GatheringView> detail(@RequestAttribute Account account, @PathVariable long id) {
         return ApiResponse.success(service.detail(account, id));
     }
+
+    @PostMapping("/{id}/join")
+    ApiResponse<GatheringView> join(@RequestAttribute Account account, @PathVariable long id,
+                                    @RequestBody(required = false) JoinRequest request) {
+        return ApiResponse.success(service.join(account, id, request != null && request.force()));
+    }
+
+    @PostMapping("/{id}/quit")
+    ApiResponse<GatheringView> quit(@RequestAttribute Account account, @PathVariable long id) {
+        return ApiResponse.success(service.quit(account, id));
+    }
+
+    @PostMapping("/{id}/cancel")
+    ApiResponse<GatheringView> cancel(@RequestAttribute Account account, @PathVariable long id) {
+        return ApiResponse.success(service.cancel(account, id));
+    }
+
+    record JoinRequest(boolean force) {}
 }

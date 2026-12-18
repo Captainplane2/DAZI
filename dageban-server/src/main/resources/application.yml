@@ -25,6 +25,9 @@ spring:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
 management:
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:

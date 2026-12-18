@@ -5,6 +5,7 @@ import com.dageban.common.BusinessException;
 import com.dageban.common.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -68,6 +69,53 @@ class GatheringService {
         mapper.addHost(id, account.id());
         mapper.openRoom(id);
         return detail(account, id);
+    }
+
+    @Transactional
+    public GatheringView join(Account account, long id, boolean force) {
+        GatheringView gathering = mapper.lockGathering(id);
+        if (gathering == null) throw new BusinessException(NOT_FOUND);
+        if (gathering.schoolScope == 1 && !gathering.initiatorSchool.equals(account.schoolCode())) throw new BusinessException(FORBIDDEN);
+        if (account.creditScore() < 60) throw new BusinessException(CREDIT_RESTRICTED);
+        if (gathering.genderLimit != 0) {
+            if (account.verifyLevel() < 2) throw new BusinessException(LEVEL_REQUIRED);
+            if (account.gender() != gathering.genderLimit) throw new BusinessException(FORBIDDEN);
+        }
+        Integer memberStatus = mapper.memberStatus(id, account.id());
+        if (memberStatus != null && memberStatus == 1) throw new BusinessException(DUPLICATE);
+        if (!force) {
+            var conflicts = mapper.conflicts(account.id(), id, gathering.startTime, gathering.endTime);
+            if (!conflicts.isEmpty()) throw new BusinessException(TIME_CONFLICT, TIME_CONFLICT.message(), Map.of("conflicts", conflicts));
+        }
+        if (mapper.increase(id) == 0) throw new BusinessException(INVALID_STATE);
+        mapper.upsertMember(id, account.id());
+        return detail(account, id);
+    }
+
+    @Transactional
+    public GatheringView quit(Account account, long id) {
+        GatheringView gathering = mapper.lockGathering(id);
+        if (gathering == null) throw new BusinessException(NOT_FOUND);
+        if (gathering.initiatorId == account.id()) throw new BusinessException(LIMIT_EXCEEDED);
+        if (mapper.quitMember(id, account.id()) == 0) throw new BusinessException(DUPLICATE);
+        mapper.decrease(id);
+        return detail(account, id);
+    }
+
+    @Transactional
+    public GatheringView cancel(Account account, long id) {
+        GatheringView gathering = mapper.lockGathering(id);
+        if (gathering == null) throw new BusinessException(NOT_FOUND);
+        if (gathering.initiatorId != account.id()) throw new BusinessException(FORBIDDEN);
+        if (mapper.cancel(id, account.id()) == 0) throw new BusinessException(INVALID_STATE);
+        mapper.closeRoom(id);
+        return detail(account, id);
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    @Transactional
+    public void scanStatuses() {
+        mapper.scanStatuses();
     }
 
     @Transactional(readOnly = true)

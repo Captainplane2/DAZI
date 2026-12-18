@@ -4,6 +4,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -31,6 +32,41 @@ interface GatheringMapper {
 
     @Select("SELECT LAST_INSERT_ID()")
     long insertedId();
+
+    @Select("SELECT COUNT(*) FROM gathering_member m JOIN gathering g ON g.id = m.gathering_id WHERE m.user_id = #{userId} AND m.status = 1 AND g.status IN (1,2) AND g.start_time > NOW() AND g.id <> #{gatheringId} AND g.start_time < #{endTime} AND g.end_time > #{startTime}")
+    int conflictCount(long userId, long gatheringId, LocalDateTime startTime, LocalDateTime endTime);
+
+    @Select("SELECT g.id, g.title, g.start_time, g.end_time FROM gathering_member m JOIN gathering g ON g.id = m.gathering_id WHERE m.user_id = #{userId} AND m.status = 1 AND g.status IN (1,2) AND g.start_time > NOW() AND g.id <> #{gatheringId} AND g.start_time < #{endTime} AND g.end_time > #{startTime}")
+    List<Conflict> conflicts(long userId, long gatheringId, LocalDateTime startTime, LocalDateTime endTime);
+
+    record Conflict(long id, String title, LocalDateTime startTime, LocalDateTime endTime) {}
+
+    @Select("SELECT * FROM gathering WHERE id = #{id} FOR UPDATE")
+    GatheringView lockGathering(long id);
+
+    @Select("SELECT status FROM gathering_member WHERE gathering_id = #{gatheringId} AND user_id = #{userId}")
+    Integer memberStatus(long gatheringId, long userId);
+
+    @Insert("INSERT INTO gathering_member (gathering_id, user_id, role, status) VALUES (#{gatheringId}, #{userId}, 2, 1) ON DUPLICATE KEY UPDATE status = 1, canceled_at = NULL")
+    void upsertMember(long gatheringId, long userId);
+
+    @Update("UPDATE gathering SET status = IF(current_people + 1 >= max_people, 2, 1), current_people = current_people + 1 WHERE id = #{id} AND status IN (1,2) AND current_people < max_people AND start_time > NOW()")
+    int increase(long id);
+
+    @Update("UPDATE gathering_member SET status = 0, canceled_at = NOW() WHERE gathering_id = #{gatheringId} AND user_id = #{userId} AND role = 2 AND status = 1 AND EXISTS (SELECT 1 FROM gathering WHERE id = #{gatheringId} AND start_time > NOW())")
+    int quitMember(long gatheringId, long userId);
+
+    @Update("UPDATE gathering SET status = 1, current_people = current_people - 1 WHERE id = #{id} AND current_people > 1 AND status IN (1,2) AND start_time > NOW()")
+    int decrease(long id);
+
+    @Update("UPDATE gathering SET status = 5 WHERE id = #{id} AND initiator_id = #{userId} AND status IN (1,2) AND start_time > NOW()")
+    int cancel(long id, long userId);
+
+    @Update("UPDATE chat_room SET status = 2, readonly_at = NOW() WHERE gathering_id = #{id}")
+    int closeRoom(long id);
+
+    @Update("UPDATE gathering SET status = CASE WHEN status IN (1,2) AND start_time <= NOW() AND end_time > NOW() THEN 3 WHEN status IN (1,2) AND end_time <= NOW() THEN 4 ELSE status END WHERE status IN (1,2)")
+    int scanStatuses();
 
     @Insert("INSERT INTO gathering_member (gathering_id, user_id, role, status) VALUES (#{id}, #{userId}, 1, 1)")
     void addHost(long id, long userId);

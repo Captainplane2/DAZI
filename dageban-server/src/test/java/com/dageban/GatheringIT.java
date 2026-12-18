@@ -244,6 +244,27 @@ class GatheringIT {
     }
 
     @Test
+    void joinConflictForceQuitAndHostCancelFollowContract() {
+        String host = student("HNU");
+        String guest = student("HNU");
+        var created = request(POST, PATH, host, draft("约饭"), 0);
+        String id = created.required("id").asText();
+        request(POST, PATH + "/" + id + "/join", guest, Map.of(), 0);
+        var conflict = draft("约饭");
+        conflict.put("startTime", "2030-01-02T12:00:00");
+        var other = request(POST, PATH, student("HNU"), conflict, 0);
+        var conflictData = request(POST, PATH + "/" + other.required("id").asText() + "/join", guest, Map.of(), 40901);
+        assertTrue(conflictData.required("conflicts").size() >= 1);
+        request(POST, PATH + "/" + other.required("id").asText() + "/join", guest, Map.of("force", true), 0);
+        request(POST, PATH + "/" + id + "/quit", host, Map.of(), 40903);
+        request(POST, PATH + "/" + id + "/quit", guest, Map.of(), 0);
+        var reopened = request(GET, PATH + "/" + id, host, null, 0);
+        assertEquals(1, reopened.required("currentPeople").asInt());
+        request(POST, PATH + "/" + id + "/cancel", host, Map.of(), 0);
+        assertEquals(5, request(GET, PATH + "/" + id, host, null, 0).required("status").asInt());
+    }
+
+    @Test
     void publishInitializesHostAndOpenRoomVisibleInDetail() {
         String host = student("HNU");
         var draft = draft("约饭");
