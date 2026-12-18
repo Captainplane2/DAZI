@@ -53,6 +53,7 @@ async function onLogout() {
     </section>
 
     <van-cell-group inset class="me-menu">
+      <van-cell title="我的组局" icon="friends-o" is-link :to="{ name: 'my-gatherings' }" />
       <van-cell title="编辑资料" icon="edit" is-link :to="{ name: 'profile-edit' }" />
       <van-cell title="我的公开名片" icon="idcard" is-link :to="{ name: 'user-card', params: { id: auth.profile.id } }" />
       <van-cell
@@ -60,7 +61,7 @@ async function onLogout() {
         icon="certificate"
         is-link
         :value="auth.profile.verifyLevel >= 2 ? '已核验' : '升级 Lv2'"
-        @click="comingSoon('#4')"
+        :to="{ name: 'verify' }"
       />
       <van-cell title="信用分流水" icon="balance-list-o" is-link @click="comingSoon('#10')" />
       <van-cell v-if="auth.isAdmin" title="进入管理后台" icon="setting-o" is-link to="/admin" />

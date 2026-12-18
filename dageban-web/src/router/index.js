@@ -26,10 +26,10 @@ export const routes = [
     meta: { layout: 'admin', requiresAdmin: true },
     children: [
       { path: '', name: 'admin-dashboard', component: () => import('@/views/admin/DashboardView.vue'), meta: { title: '运行概览', menu: true, icon: '◎' } },
-      { path: 'verifies', name: 'admin-verifies', component: () => import('@/views/admin/AdminPlaceholder.vue'), meta: { title: '学籍审核台', menu: true, icon: '✔', issue: '#4' } },
+      { path: 'verifies', name: 'admin-verifies', component: () => import('@/views/admin/VerifiesView.vue'), meta: { title: '学籍审核台', menu: true, icon: '✔' } },
       { path: 'reports', name: 'admin-reports', component: () => import('@/views/admin/AdminPlaceholder.vue'), meta: { title: '举报工单', menu: true, icon: '⚑', issue: '#11' } },
       { path: 'users', name: 'admin-users', component: () => import('@/views/admin/UsersView.vue'), meta: { title: '用户管理', menu: true, icon: '☺' } },
-      { path: 'sensitive-words', name: 'admin-sensitive-words', component: () => import('@/views/admin/AdminPlaceholder.vue'), meta: { title: '敏感词库', menu: true, icon: '⊘', issue: '#13' } },
+      { path: 'sensitive-words', name: 'admin-sensitive-words', component: () => import('@/views/admin/SensitiveWordsView.vue'), meta: { title: '敏感词库', menu: true, icon: '⊘' } },
       { path: ':pathMatch(.*)*', name: 'admin-not-found', component: () => import('@/views/admin/AdminPlaceholder.vue'), meta: { title: '页面不存在', notFound: true } }
     ]
   },
@@ -40,9 +40,13 @@ export const routes = [
     children: [
       { path: '', name: 'home', component: () => import('@/views/mobile/HomeView.vue'), meta: { title: '组局广场', tab: 'home' } },
       { path: 'posts', name: 'posts', component: () => import('@/views/mobile/PlaceholderView.vue'), meta: { title: '社区动态', tab: 'posts', issue: '#12' } },
-      { path: 'messages', name: 'messages', component: () => import('@/views/mobile/PlaceholderView.vue'), meta: { title: '消息', tab: 'messages', issue: '#7' } },
+      { path: 'messages', name: 'messages', component: () => import('@/views/mobile/NotificationsView.vue'), meta: { title: '消息', tab: 'messages', requiresAuth: true } },
       { path: 'me', name: 'me', component: () => import('@/views/mobile/MeView.vue'), meta: { title: '我的', tab: 'me', requiresAuth: true } },
       { path: 'me/edit', name: 'profile-edit', component: () => import('@/views/mobile/ProfileEditView.vue'), meta: { title: '编辑资料', requiresAuth: true } },
+      { path: 'verify', name: 'verify', component: () => import('@/views/mobile/VerifyView.vue'), meta: { title: '学籍核验', requiresAuth: true } },
+      { path: 'gatherings/new', name: 'gathering-publish', component: () => import('@/views/mobile/GatheringPublishView.vue'), meta: { title: '发起组局', requiresAuth: true } },
+      { path: 'gatherings/mine', name: 'my-gatherings', component: () => import('@/views/mobile/MyGatheringsView.vue'), meta: { title: '我的组局', requiresAuth: true } },
+      { path: 'gatherings/:id(\\d+)', name: 'gathering-detail', component: () => import('@/views/mobile/GatheringDetailView.vue'), meta: { title: '组局详情', requiresAuth: true } },
       { path: 'users/:id(\\d+)', name: 'user-card', component: () => import('@/views/mobile/UserCardView.vue'), meta: { title: '个人名片', requiresAuth: true } },
       { path: 'login', name: 'login', component: () => import('@/views/mobile/LoginView.vue'), meta: { title: '登录', guestOnly: true } },
       { path: 'register', name: 'register', component: () => import('@/views/mobile/RegisterView.vue'), meta: { title: '校园邮箱注册', guestOnly: true } },

@@ -9,9 +9,8 @@ const env = [
 ]
 
 const roadmap = [
-  { issue: '#4', title: '学信网最小隐私自动核验与后台人工审核台' },
   { issue: '#11', title: '局后评价与举报聊天取证裁决' },
-  { issue: '#13', title: '用户检索、动态下架与敏感词库治理' }
+  { issue: '#13', title: '用户检索列表与违规动态下架' }
 ]
 </script>
 
