@@ -1,0 +1,42 @@
+package com.dageban.gathering;
+
+import com.dageban.auth.UserMapper.Account;
+import com.dageban.common.ApiResponse;
+import com.dageban.common.Page;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.*;
+
+import java.math.BigDecimal;
+
+@RestController
+@RequestMapping("/api/gatherings")
+class GatheringController {
+    private final GatheringService service;
+
+    GatheringController(GatheringService service) { this.service = service; }
+
+    @PostMapping
+    ApiResponse<GatheringView> publish(@RequestAttribute Account account, @Valid @RequestBody PublishRequest request) {
+        return ApiResponse.success(service.publish(account, request));
+    }
+
+    @GetMapping
+    ApiResponse<Page<GatheringView>> square(@RequestAttribute Account account,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String category, @RequestParam(defaultValue = "2") int schoolScope,
+            @RequestParam(defaultValue = "startTime") String sort,
+            @RequestParam(required = false) BigDecimal lat, @RequestParam(required = false) BigDecimal lng) {
+        return ApiResponse.success(service.square(account, page, size, category, schoolScope, sort, lat, lng));
+    }
+
+    @GetMapping("/mine")
+    ApiResponse<Page<GatheringView>> mine(@RequestAttribute Account account,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.success(service.mine(account, page, size));
+    }
+
+    @GetMapping("/{id}")
+    ApiResponse<GatheringView> detail(@RequestAttribute Account account, @PathVariable long id) {
+        return ApiResponse.success(service.detail(account, id));
+    }
+}
