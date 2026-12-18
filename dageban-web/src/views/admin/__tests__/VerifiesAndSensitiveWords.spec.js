@@ -35,7 +35,8 @@ describe('后台学籍审核台（#4）', () => {
       size: 20
     })
     verifyApi.getVerifyOfficialUrl.mockResolvedValue({ url: 'https://www.chsi.com.cn/xlcx/bg.do?reportCode=ABC' })
-    verifyApi.approveAdminVerify.mockResolvedValue({ id: 7, status: 1, schoolCode: 'HNU', gender: 2 })
+    verifyApi.retryAdminVerify.mockResolvedValue({ url: 'https://www.chsi.com.cn/xlcx/bg.do?reportCode=ABC' })
+    verifyApi.approveAdminVerify.mockResolvedValue({ id: 7, status: 4, schoolCode: 'HNU', gender: 2 })
     verifyApi.rejectAdminVerify.mockResolvedValue({ id: 7, status: 5, rejectReason: '学校不符' })
 
     const wrapper = mount(VerifiesView)
@@ -45,6 +46,14 @@ describe('后台学籍审核台（#4）', () => {
     await flushPromises()
     expect(verifyApi.getVerifyOfficialUrl).toHaveBeenCalledWith(7, { silent: true })
     expect(window.open).toHaveBeenCalledWith('https://www.chsi.com.cn/xlcx/bg.do?reportCode=ABC', '_blank', 'noopener,noreferrer')
+
+    // 重试仅重新打开官方报告链接，不移除待审记录（状态仍为 3）
+    await wrapper.find('[data-testid="retry-verify"]').trigger('click')
+    await flushPromises()
+    expect(verifyApi.retryAdminVerify).toHaveBeenCalledWith(7, { silent: true })
+    expect(window.open).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-verify-id="7"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="approve-verify"]').exists()).toBe(true)
 
     // 驳回未填理由拦截
     await wrapper.find('[data-testid="reject-verify"]').trigger('click')

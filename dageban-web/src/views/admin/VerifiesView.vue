@@ -57,11 +57,15 @@ async function onRetry(row) {
   busyId.value = row.id
   feedback.value = null
   try {
-    const updated = await retryAdminVerify(row.id, { silent: true })
-    feedback.value = { type: 'ok', text: `记录 #${row.id} 重试完成，当前状态：${verifyStatusMeta(updated.status).label}` }
-    await load()
+    const res = await retryAdminVerify(row.id, { silent: true })
+    const url = res?.url || ''
+    lastOfficialUrl.value = url
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+      feedback.value = { type: 'ok', text: `已重新获取记录 #${row.id} 官方报告链接并在新标签页打开，记录保持待人工审核状态` }
+    }
   } catch (e) {
-    feedback.value = { type: 'error', text: `重试失败：${e.message}（code=${e.code}）` }
+    feedback.value = { type: 'error', text: `重新打开官方报告失败：${e.message}（code=${e.code}）` }
   } finally {
     busyId.value = null
   }
@@ -152,7 +156,7 @@ onMounted(() => load(1))
                   打开官方报告
                 </button>
                 <button type="button" class="btn" :disabled="busyId === row.id" data-testid="retry-verify" @click="onRetry(row)">
-                  重试
+                  重开报告
                 </button>
                 <select v-model.number="selectedGender[row.id]" class="select" data-testid="approve-gender">
                   <option :value="1">男</option>

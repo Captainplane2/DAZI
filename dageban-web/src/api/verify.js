@@ -20,7 +20,7 @@ export function getVerifyOfficialUrl(id, config) {
   return http.get(`/api/admin/verifies/${encodeURIComponent(id)}/official-url`, config)
 }
 
-/** POST /api/admin/verifies/{id}/retry：重试自动核验 */
+/** POST /api/admin/verifies/{id}/retry：返回官方报告链接 { url } 供人工重核（严禁后端二次爬虫，记录保持待审 status=3） */
 export function retryAdminVerify(id, config) {
   return http.post(`/api/admin/verifies/${encodeURIComponent(id)}/retry`, null, config)
 }
