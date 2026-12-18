@@ -6,8 +6,8 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 @Mapper
-interface UserMapper {
-    record Account(long id, String email, String passwordHash, String nickname, String avatar,
+public interface UserMapper {
+    public record Account(long id, String email, String passwordHash, String nickname, String avatar,
                    int role, String schoolCode, int verifyLevel, int gender, int creditScore, int status) {}
 
     String SELECT = """
@@ -29,6 +29,9 @@ interface UserMapper {
 
     @Update("UPDATE `user` SET nickname = #{nickname}, avatar = #{avatar} WHERE id = #{id}")
     void updateProfile(long id, String nickname, String avatar);
+
+    @Update("UPDATE `user` SET verify_level = 2, gender = #{gender} WHERE id = #{id}")
+    int updateVerification(long id, int gender);
 
     @Update("UPDATE `user` SET status = #{status} WHERE id = #{id} AND role = 0")
     int updateStatus(long id, int status);
