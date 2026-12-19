@@ -24,19 +24,18 @@ onMounted(async () => {
         <p class="brand-slogan">岳麓山大学城三校轻量组局小站</p>
       </div>
     </div>
-    <p class="intro">湖大 · 中南 · 湖师大，随手开一个 2～8 人小局，约饭、打球、自习、出游都能找到同频搭子。</p>
+    <p class="intro">湖大·中南·湖师大，随手组局，约饭、打球、自习、出游同频找搭子</p>
     <div class="qr-card">
       <img v-if="qrDataUrl" :src="qrDataUrl" alt="Android 安装包下载二维码" class="qr-img" data-testid="apk-qr" />
       <div v-else class="qr-img qr-placeholder">二维码生成中</div>
       <div class="qr-text">
         <strong>扫码下载 Android 客户端</strong>
-        <span class="version-line" data-testid="apk-version">版本：v{{ appVersion }} · Android 8.0+（Capacitor 5）</span>
+        <span class="version-line" data-testid="apk-version">版本：v{{ appVersion }} · Android 8.0+</span>
         <span>支持持久登录、原生定位、系统通知栏与实时聊天室</span>
         <a :href="apkUrl" class="apk-link" download data-testid="apk-download-link">直接下载 APK 安装包 →</a>
       </div>
     </div>
     <p class="hint">iPhone 用户请用 Safari 打开本站，点击「分享 → 添加到主屏幕」即可全屏使用。</p>
-    <router-link to="/admin" class="admin-entry">管理员入口 →</router-link>
   </div>
 </template>
 
@@ -133,15 +132,9 @@ onMounted(async () => {
 }
 
 .hint {
-  margin: 18px 0 10px;
+  margin: 18px 0 0;
   font-size: 12px;
   color: #969799;
   line-height: 1.6;
-}
-
-.admin-entry {
-  font-size: 13px;
-  color: var(--dz-primary);
-  text-decoration: none;
 }
 </style>

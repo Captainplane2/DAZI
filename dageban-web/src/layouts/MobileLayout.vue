@@ -5,6 +5,7 @@ import { useDesktop } from '@/composables/useDesktop'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationStore } from '@/stores/notifications'
 import DesktopDownloadPanel from '@/components/DesktopDownloadPanel.vue'
+import DesktopPhoneShowcase from '@/components/DesktopPhoneShowcase.vue'
 import NotifyBanner from '@/components/NotifyBanner.vue'
 import AppGuideBanner from '@/components/AppGuideBanner.vue'
 
@@ -19,6 +20,8 @@ const activeTab = computed(() => route.meta.tab || '')
 const showBack = computed(() => !route.meta.tab)
 const fullHeight = computed(() => Boolean(route.meta.fullHeight))
 const isStudent = computed(() => auth.isLoggedIn && !auth.isAdmin)
+/** PC 宽屏游客访问首页时仅作纯展示引流模型，避免无效 Tab 跳转；手机端浏览器始终直接进入完整应用 */
+const isDesktopShowcase = computed(() => isDesktop.value && route.name === 'home' && !auth.isLoggedIn)
 
 const tabs = [
   { name: 'home', to: '/', icon: 'friends-o', label: '广场' },
@@ -53,7 +56,8 @@ function goBack() {
 <template>
   <div class="mobile-stage" :class="{ 'is-desktop': isDesktop }" data-layout="mobile">
     <div class="mobile-frame" data-testid="mobile-frame">
-      <div class="mobile-viewport" :class="{ 'is-full-height': fullHeight }">
+      <DesktopPhoneShowcase v-if="isDesktopShowcase" />
+      <div v-else class="mobile-viewport" :class="{ 'is-full-height': fullHeight }">
         <van-nav-bar
           :title="title"
           :left-arrow="showBack"

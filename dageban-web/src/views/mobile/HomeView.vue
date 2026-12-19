@@ -12,7 +12,6 @@ import {
 import { resolveUserLocation } from '@/platform/geolocation'
 import { useAuthStore } from '@/stores/auth'
 import GatheringCard from '@/components/GatheringCard.vue'
-import HealthCard from '@/components/HealthCard.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -189,7 +188,11 @@ onMounted(() => {
         </article>
       </div>
 
-      <HealthCard />
+      <van-empty
+        v-else
+        image="search"
+        description="当前分类暂无公开招募中的三校组局，登录后可查看本校局或发起新局"
+      />
     </template>
 
     <template v-else-if="auth.isAdmin">
@@ -197,7 +200,6 @@ onMounted(() => {
         <p>当前登录为平台管理员账号，请前往管理后台进行学籍审核与内容治理。</p>
         <van-button round size="small" type="primary" to="/admin">进入管理后台</van-button>
       </section>
-      <HealthCard />
     </template>
 
     <template v-else>
@@ -448,6 +450,12 @@ onMounted(() => {
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.category-row::-webkit-scrollbar {
+  display: none;
 }
 
 .cat-chip {
