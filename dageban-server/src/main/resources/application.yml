@@ -1,6 +1,13 @@
 server:
   port: ${SERVER_PORT:8080}
+  tomcat:
+    max-swallow-size: 6MB
+    max-http-form-post-size: 6MB
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   application:
     name: dageban-server
   datasource:

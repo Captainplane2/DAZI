@@ -30,7 +30,7 @@ interface SensitiveWordMapper {
 }
 
 @Service
-class SensitiveWords {
+public class SensitiveWords {
     private static class Node {
         final Map<Character, Node> children = new HashMap<>();
         boolean terminal;
@@ -90,6 +90,12 @@ class SensitiveWords {
         long offset = Page.offset(page, size);
         var words = load().words;
         return new Page<>(words.stream().skip(offset).limit(size).toList(), words.size(), page, size);
+    }
+
+    public boolean contains(String... texts) {
+        Dictionary current = dictionary;
+        Node root = (current == null ? load() : current).root;
+        return java.util.Arrays.stream(texts).anyMatch(root::contains);
     }
 
     void requireClean(String... texts) {

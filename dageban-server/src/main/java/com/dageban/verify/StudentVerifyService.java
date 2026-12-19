@@ -36,8 +36,12 @@ class StudentVerifyService {
     private final byte[] hashSalt;
     private final SecureRandom random = new SecureRandom();
 
+    private final Notifications notices;
+
     StudentVerifyService(StudentVerifyMapper verifications, UserMapper users, ReportVerifier verifier, Clock clock,
+                         Notifications notices,
                          @Value("${VERIFY_AES_KEY:}") String aesKey, @Value("${VERIFY_HASH_SALT:}") String hashSalt) {
+        this.notices = notices;
         this.verifications = verifications;
         this.users = users;
         this.verifier = verifier;
@@ -121,9 +125,9 @@ class StudentVerifyService {
     private Map<String, Object> finishVerification(StudentVerifyMapper.Verification record) {
         if (record.status() == 1 || record.status() == 4) {
             users.updateVerification(record.userId(), record.gender());
-            verifications.notify(record.userId(), "学籍核验通过", "学籍核验已通过。", record.id());
+            notices.send(record.userId(), "VERIFY_RESULT", "学籍核验通过", "学籍核验已通过。", record.id());
         } else if (record.status() == 2) {
-            verifications.notify(record.userId(), "学籍核验未通过", record.failReason(), record.id());
+            notices.send(record.userId(), "VERIFY_RESULT", "学籍核验未通过", record.failReason(), record.id());
         }
         return recordData(record);
     }
@@ -160,7 +164,7 @@ class StudentVerifyService {
         if (reason == null || reason.isBlank() || reason.length() > 200) throw new BusinessException(VALIDATION, "rejectReason 必须为 1 至 200 个字符");
         var record = verifications.byId(id);
         if (verifications.reject(id, reason, adminId) == 0) throw new BusinessException(INVALID_STATE);
-        verifications.notify(record.userId(), "学籍核验未通过", reason, id);
+        notices.send(record.userId(), "VERIFY_RESULT", "学籍核验未通过", reason, id);
         return recordData(verifications.byId(id));
     }
 

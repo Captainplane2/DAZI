@@ -101,7 +101,11 @@ interface GatheringMapper {
     void setStatus(long id, int status);
 
     @Update("UPDATE chat_room SET status = 3 WHERE gathering_id = #{id} AND status = 2 AND readonly_at <= #{now}")
-    void makeRoomReadOnly(long id, LocalDateTime now);
+    int makeRoomReadOnly(long id, LocalDateTime now);
+
+    // 扫描可能已建立一致性读快照，通知名单必须使用当前读。
+    @Select("SELECT user_id FROM gathering_member WHERE gathering_id = #{id} AND status = 1 FOR UPDATE")
+    List<Long> activeMembers(long id);
 
     @Insert("INSERT INTO gathering_member (gathering_id, user_id, role, status) VALUES (#{id}, #{userId}, 1, 1)")
     void addHost(long id, long userId);

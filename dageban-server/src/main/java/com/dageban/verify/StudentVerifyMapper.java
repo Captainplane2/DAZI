@@ -63,8 +63,17 @@ interface StudentVerifyMapper {
     @Update("UPDATE `user` SET verify_level=2,gender=#{gender} WHERE id=#{userId}")
     int upgrade(long userId, int gender);
 
-    @Insert("INSERT INTO notification(user_id,type,title,content,ref_id) VALUES(#{userId},'VERIFY_RESULT',#{title},#{content},#{refId})")
-    int notify(long userId, String title, String content, long refId);
+    @Insert("INSERT INTO notification(user_id,type,title,content,ref_id,created_at) VALUES(#{userId},#{type},#{title},#{content},#{refId},#{createdAt})")
+    void insertNotice(long userId, String type, String title, String content, long refId, LocalDateTime createdAt);
+
+    @Select("SELECT LAST_INSERT_ID()")
+    long noticeId();
+
+    @Update("""
+            <script>UPDATE notification SET is_read = 1 WHERE user_id = #{userId} AND id IN
+            <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></script>
+            """)
+    void markRead(long userId, List<Long> ids);
 
     @Select("SELECT id,type,title,content,ref_id AS refId,is_read AS isRead,created_at AS createdAt FROM notification WHERE user_id=#{userId} ORDER BY created_at DESC,id DESC LIMIT #{size} OFFSET #{offset}")
     List<Notification> notifications(long userId, int offset, int size);

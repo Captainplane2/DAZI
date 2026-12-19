@@ -6,24 +6,32 @@ import com.dageban.common.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import static com.dageban.common.ErrorCode.*;
 
 @Service
-class GatheringService {
+public class GatheringService {
     private final GatheringMapper mapper;
 
     private final Clock clock;
     private final SensitiveWords sensitiveWords;
 
-    GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords) {
+    private final com.dageban.verify.Notifications notices;
+    private final ApplicationEventPublisher events;
+
+    GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords,
+                     com.dageban.verify.Notifications notices, ApplicationEventPublisher events) {
+        this.notices = notices;
+        this.events = events;
         this.mapper = mapper;
         this.clock = clock;
         this.sensitiveWords = sensitiveWords;
@@ -97,7 +105,11 @@ class GatheringService {
         }
         if (mapper.increase(id, LocalDateTime.now(clock)) == 0) throw new BusinessException(INVALID_STATE);
         mapper.upsertMember(id, account.id());
-        if (gathering.currentPeople + 1 == gathering.maxPeople) mapper.setRoom(id, 2, null);
+        boolean full = gathering.currentPeople + 1 == gathering.maxPeople;
+        if (full) {
+            mapper.setRoom(id, 2, null);
+            notifyMembers(id, gathering.title, true);
+        }
         return detail(account, id);
     }
 
@@ -111,6 +123,8 @@ class GatheringService {
             throw new BusinessException(INVALID_STATE);
         }
         if (gathering.status == 2) mapper.setRoom(id, 1, null);
+        var members = mapper.activeMembers(id);
+        events.publishEvent(new RoomChanged(id, "有成员退出", Set.copyOf(members)));
         return detail(account, id);
     }
 
@@ -122,7 +136,23 @@ class GatheringService {
         LocalDateTime now = LocalDateTime.now(clock);
         if (mapper.cancel(id, account.id(), now) == 0) throw new BusinessException(INVALID_STATE);
         mapper.setRoom(id, 3, now);
+        notifyMembers(id, gathering.title, false);
         return detail(account, id);
+    }
+
+    private void notifyMembers(long id, String title, boolean full) {
+        String text = full ? "组局已满员" : "组局已取消";
+        var members = mapper.activeMembers(id);
+        for (long userId : members) {
+            notices.send(userId, full ? "GATHERING_FULL" : "GATHERING_CANCELLED", text, title + "：" + text, id);
+        }
+        events.publishEvent(new RoomChanged(id, text, Set.copyOf(members)));
+    }
+
+    public record RoomChanged(long gatheringId, String content, Set<Long> members) {}
+
+    private void roomChanged(long id, String content) {
+        events.publishEvent(new RoomChanged(id, content, Set.copyOf(mapper.activeMembers(id))));
     }
 
     @Scheduled(fixedDelayString = "${gathering.scan-delay-ms:60000}")
@@ -143,19 +173,22 @@ class GatheringService {
             if (gathering.currentPeople < gathering.minPeople) {
                 mapper.setStatus(id, 5);
                 mapper.setRoom(id, 3, now);
+                notifyMembers(id, gathering.title, false);
                 return;
             }
             status = 3;
             mapper.setStatus(id, status);
             mapper.setRoom(id, 2, null);
+            roomChanged(id, "活动已开始");
         }
         // 补扫可能跨过开局、结束和只读三个时点，按原结束时间计算期限。
         if (status == 3 && !gathering.endTime.isAfter(now)) {
             mapper.setStatus(id, 4);
             LocalDateTime readonlyAt = gathering.endTime.plusHours(24);
             mapper.setRoom(id, readonlyAt.isAfter(now) ? 2 : 3, readonlyAt);
+            if (!readonlyAt.isAfter(now)) roomChanged(id, "聊天室已转为只读");
         } else if (status == 4) {
-            mapper.makeRoomReadOnly(id, now);
+            if (mapper.makeRoomReadOnly(id, now) > 0) roomChanged(id, "聊天室已转为只读");
         }
     }
 

@@ -20,8 +20,11 @@ class StudentVerifyController {
     record Rejection(@NotBlank @Size(max = 200) String rejectReason) { }
 
     private final StudentVerifyService service;
+    private final NotificationRestService notifications;
 
-    StudentVerifyController(StudentVerifyService service) { this.service = service; }
+    StudentVerifyController(StudentVerifyService service, NotificationRestService notifications) {
+        this.service = service; this.notifications = notifications;
+    }
 
     @PostMapping("/verify/chsi")
     ApiResponse<Map<String, Object>> submit(@RequestAttribute UserMapper.Account account, @Valid @RequestBody Submission request) {
@@ -32,7 +35,17 @@ class StudentVerifyController {
     ApiResponse<Map<String, Object>> notifications(@RequestAttribute UserMapper.Account account,
                                                     @RequestParam(defaultValue = "1") int page,
                                                     @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.success(service.notifications(account.id(), page, size));
+        if (account.role() != 0) throw new com.dageban.common.BusinessException(com.dageban.common.ErrorCode.FORBIDDEN);
+        return ApiResponse.success(notifications.page(account.id(), page, size));
+    }
+
+    record ReadRequest(@NotNull @Size(min = 1) java.util.List<@NotNull @Min(1) Long> ids) {}
+
+    @PutMapping("/notifications/read")
+    ApiResponse<Void> read(@RequestAttribute UserMapper.Account account, @Valid @RequestBody ReadRequest request) {
+        if (account.role() != 0) throw new com.dageban.common.BusinessException(com.dageban.common.ErrorCode.FORBIDDEN);
+        notifications.read(account.id(), request.ids());
+        return ApiResponse.success(null);
     }
 
     @GetMapping("/admin/verifies")
