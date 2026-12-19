@@ -67,7 +67,7 @@ class GatheringIT {
                 return;
             }
             sql.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log")) {
+            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log", "report")) {
                 sql.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
             }
         }
@@ -512,7 +512,13 @@ class GatheringIT {
         assertEquals(70, request(GET, "/api/user/profile", guest, null, 0).required("creditScore").asInt());
         var notices = request(GET, "/api/notifications", guest, null, 0);
         assertEquals(1, notices.required("records").findValuesAsText("type").stream().filter("ATTENDANCE_PENALTY"::equals).count());
-        assertEquals(List.of(-10), jdbc.queryForList("SELECT change_val FROM credit_log WHERE user_id=? AND reason_type='NO_SHOW' AND balance_after=70 AND ref_gathering_id=?", Integer.class, id, view.required("id").asLong()));
+        var records = request(GET, "/api/credit/logs", guest, null, 0).required("records");
+        assertEquals(1, records.size());
+        var entry = records.required(0);
+        assertEquals("NO_SHOW", entry.required("reasonType").asText());
+        assertEquals(-10, entry.required("changeVal").asInt());
+        assertEquals(70, entry.required("balanceAfter").asInt());
+        assertEquals(view.required("id"), entry.required("refGatheringId"));
     }
 
     @Test

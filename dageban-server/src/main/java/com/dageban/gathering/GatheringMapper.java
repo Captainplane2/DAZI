@@ -142,9 +142,26 @@ interface GatheringMapper {
               AND EXISTS (SELECT 1 FROM gathering_member m WHERE m.gathering_id = g.id AND m.status = 1 AND m.attendance_status = 0)
             UNION
             SELECT gathering_id AS id FROM chat_room WHERE status = 2 AND readonly_at <= #{now}
+            UNION
+            SELECT id FROM gathering WHERE status = 4 AND credit_settled = 0 AND end_time <= DATE_SUB(#{now}, INTERVAL 48 HOUR)
             ORDER BY id
             """)
     List<Long> dueIds(LocalDateTime now);
+
+    @Update("""
+            UPDATE gathering SET credit_settled = 1
+            WHERE id = #{id} AND status = 4 AND credit_settled = 0 AND end_time <= DATE_SUB(#{now}, INTERVAL 48 HOUR)
+            """)
+    int claimSettlement(long id, LocalDateTime now);
+
+    @Select("""
+            SELECT m.user_id FROM gathering_member m
+            WHERE m.gathering_id = #{id} AND m.status = 1 AND m.attendance_status = 1
+              AND NOT EXISTS (SELECT 1 FROM report r WHERE r.gathering_id = m.gathering_id
+                  AND r.target_type IN (1, 2) AND r.target_id = m.user_id AND r.status = 1)
+            ORDER BY m.user_id
+            """)
+    List<Long> eligibleAttendees(long id);
 
     @Update("UPDATE gathering SET status = #{status} WHERE id = #{id}")
     void setStatus(long id, int status);

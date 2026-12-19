@@ -1,10 +1,21 @@
 package com.dageban.credit;
 
 import org.apache.ibatis.annotations.*;
+
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Mapper
 interface CreditMapper {
+    @Select("""
+            SELECT id, change_val, balance_after, reason_type, ref_gathering_id, remark, created_at
+            FROM credit_log WHERE user_id = #{userId} ORDER BY created_at DESC, id DESC LIMIT #{offset}, #{size}
+            """)
+    List<CreditService.Log> logs(long userId, long offset, int size);
+
+    @Select("SELECT COUNT(*) FROM credit_log WHERE user_id = #{userId}")
+    long count(long userId);
+
     @Select("SELECT credit_score FROM `user` WHERE id = #{userId} FOR UPDATE")
     int lockScore(long userId);
 
@@ -13,7 +24,7 @@ interface CreditMapper {
 
     @Insert("""
             INSERT INTO credit_log (user_id, change_val, balance_after, reason_type, ref_gathering_id, created_at)
-            VALUES (#{userId}, #{change}, #{balance}, 'NO_SHOW', #{gatheringId}, #{now})
+            VALUES (#{userId}, #{change}, #{balance}, #{reason}, #{gatheringId}, #{now})
             """)
-    void logNoShow(long userId, int change, int balance, long gatheringId, LocalDateTime now);
+    void insertLog(long userId, int change, int balance, CreditService.Reason reason, long gatheringId, LocalDateTime now);
 }

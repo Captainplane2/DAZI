@@ -2,11 +2,13 @@ package com.dageban.gathering;
 
 import com.dageban.auth.UserMapper.Account;
 import com.dageban.credit.CreditService;
+import com.dageban.credit.CreditService.Reason;
 import com.dageban.gathering.GatheringController.AttendanceItem;
 import com.dageban.common.BusinessException;
 import com.dageban.common.Page;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -32,9 +34,12 @@ public class GatheringService {
     private final ApplicationEventPublisher events;
 
     private final CreditService credit;
+    private final TransactionTemplate transactions;
 
     GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords, CreditService credit,
-                     com.dageban.verify.Notifications notices, ApplicationEventPublisher events) {
+                     com.dageban.verify.Notifications notices, ApplicationEventPublisher events,
+                     TransactionTemplate transactions) {
+        this.transactions = transactions;
         this.credit = credit;
         this.notices = notices;
         this.events = events;
@@ -128,6 +133,9 @@ public class GatheringService {
         if (mapper.quitMember(id, account.id(), now) == 0 || mapper.decrease(id, now) == 0) {
             throw new BusinessException(INVALID_STATE);
         }
+        if (now.isAfter(gathering.startTime.minusMinutes(gathering.freeCancelMinutes))) {
+            credit.change(account.id(), id, Reason.LATE_QUIT, -5, now);
+        }
         if (gathering.status == 2) mapper.setRoom(id, 1, null);
         var members = mapper.activeMembers(id);
         events.publishEvent(new RoomChanged(id, "有成员退出", Set.copyOf(members)));
@@ -141,6 +149,10 @@ public class GatheringService {
         if (gathering.initiatorId != account.id()) throw new BusinessException(FORBIDDEN);
         LocalDateTime now = LocalDateTime.now(clock);
         if (mapper.cancel(id, account.id(), now) == 0) throw new BusinessException(INVALID_STATE);
+        int guests = gathering.currentPeople - 1;
+        if (guests > 0 && now.isAfter(gathering.startTime.minusMinutes(gathering.freeCancelMinutes))) {
+            credit.change(account.id(), id, Reason.INITIATOR_CANCEL, -Math.min(20, 5 + 3 * guests), now);
+        }
         mapper.setRoom(id, 3, now);
         notifyMembers(id, gathering.title, false);
         return detail(account, id);
@@ -168,7 +180,7 @@ public class GatheringService {
         }
         // 整批点名成功后才按用户编号递增扣分。
         marks.forEach((userId, status) -> {
-            if (status == 2) credit.penalizeNoShow(userId, id, now);
+            if (status == 2) credit.change(userId, id, Reason.NO_SHOW, -10, now);
         });
         return detail(account, id);
     }
@@ -189,12 +201,11 @@ public class GatheringService {
     }
 
     @Scheduled(fixedDelayString = "${gathering.scan-delay-ms:60000}")
-    @Transactional
     public void scanStatuses() {
         LocalDateTime now = LocalDateTime.now(clock);
-        // 候选查询不加锁，按主键升序锁定并复核，避免与报名反向争用状态索引。
+        // 候选查询不加锁，每局单独提交，避免持有上一局的用户锁再锁下一局。
         for (long id : mapper.dueIds(now)) {
-            scanGathering(id, now);
+            transactions.executeWithoutResult(tx -> scanGathering(id, now));
         }
     }
 
@@ -216,7 +227,8 @@ public class GatheringService {
         }
         // 补扫可能跨过开局、结束和只读三个时点，按原结束时间计算期限。
         if (status == 3 && !gathering.endTime.isAfter(now)) {
-            mapper.setStatus(id, 4);
+            status = 4;
+            mapper.setStatus(id, status);
             LocalDateTime readonlyAt = gathering.endTime.plusHours(24);
             mapper.setRoom(id, readonlyAt.isAfter(now) ? 2 : 3, readonlyAt);
             if (!readonlyAt.isAfter(now)) roomChanged(id, "聊天室已转为只读");
@@ -226,6 +238,11 @@ public class GatheringService {
         // 短局可能先结束再到点名截止时间，补扫时也要归档。
         if ((status == 3 || status == 4) && !now.isBefore(gathering.startTime.plusMinutes(gathering.attendanceWindowMinutes))) {
             mapper.archiveAttendance(id, now);
+        }
+        if (status == 4 && !now.isBefore(gathering.endTime.plusHours(48)) && mapper.claimSettlement(id, now) == 1) {
+            for (long userId : mapper.eligibleAttendees(id)) {
+                credit.change(userId, id, Reason.COMPLETE, 2, now);
+            }
         }
     }
 

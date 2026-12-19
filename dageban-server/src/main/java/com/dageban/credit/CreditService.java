@@ -1,5 +1,6 @@
 package com.dageban.credit;
 
+import com.dageban.common.Page;
 import com.dageban.verify.Notifications;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -17,14 +18,29 @@ public class CreditService {
         this.notices = notices;
     }
 
+    record Log(long id, int changeVal, int balanceAfter, String reasonType, Long refGatheringId,
+               String remark, LocalDateTime createdAt) {}
+
+    @Transactional(readOnly = true)
+    Page<Log> logs(long userId, int page, int size) {
+        return new Page<>(mapper.logs(userId, Page.offset(page, size), size), mapper.count(userId), page, size);
+    }
+
+    public enum Reason {
+        NO_SHOW("出勤结果：爽约"), LATE_QUIT("临期退出"), INITIATOR_CANCEL("临期取消组局"), COMPLETE("正常完局");
+
+        private final String title;
+        Reason(String title) { this.title = title; }
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
-    public void penalizeNoShow(long userId, long gatheringId, LocalDateTime now) {
+    public void change(long userId, long gatheringId, Reason reason, int delta, LocalDateTime now) {
         int score = mapper.lockScore(userId);
-        int balance = Math.max(0, score - 10);
+        int balance = Math.max(0, Math.min(100, score + delta));
         int change = balance - score;
         mapper.update(userId, balance, change < 0 && balance < 40 ? now.plusDays(7) : null);
-        mapper.logNoShow(userId, change, balance, gatheringId, now);
-        notices.send(userId, "ATTENDANCE_PENALTY", "出勤结果：爽约",
-                "本局被标记为爽约，扣除信用分 " + (-change) + "，当前信用分 " + balance, gatheringId);
+        mapper.insertLog(userId, change, balance, reason, gatheringId, now);
+        notices.send(userId, "ATTENDANCE_PENALTY", reason.title,
+                reason.title + "，信用分变动 " + change + "，当前信用分 " + balance, gatheringId);
     }
 }
