@@ -22,11 +22,22 @@ interface StudentVerifyMapper {
     @Select("SELECT user_id FROM student_verify WHERE code_hash=#{codeHash}")
     Long userByHash(String codeHash);
 
-    @Insert("INSERT INTO student_verify(user_id,code_hash,code_cipher,status) VALUES(#{userId},#{codeHash},#{cipher},#{status})")
-    int insert(long userId, String codeHash, String cipher, int status);
+    record Decision(int status, String schoolCode, Integer gender, LocalDate validUntil, String failReason) { }
 
-    @Update("UPDATE student_verify SET code_hash=#{codeHash},code_cipher=#{cipher},school_code=NULL,gender=NULL,valid_until=NULL,status=#{status},fail_reason=NULL,reject_reason=NULL,admin_id=NULL,reviewed_at=NULL WHERE user_id=#{userId}")
-    int replace(long userId, String codeHash, String cipher, int status);
+    @Insert("""
+            INSERT INTO student_verify(user_id,code_hash,code_cipher,status,school_code,gender,valid_until,fail_reason)
+            VALUES(#{userId},#{codeHash},#{cipher},#{decision.status},#{decision.schoolCode},
+                   #{decision.gender},#{decision.validUntil},#{decision.failReason})
+            """)
+    int insert(long userId, String codeHash, String cipher, Decision decision);
+
+    @Update("""
+            UPDATE student_verify SET code_hash=#{codeHash},code_cipher=#{cipher},status=#{decision.status},
+                school_code=#{decision.schoolCode},gender=#{decision.gender},valid_until=#{decision.validUntil},
+                fail_reason=#{decision.failReason},reject_reason=NULL,admin_id=NULL,reviewed_at=NULL
+            WHERE user_id=#{userId}
+            """)
+    int replace(long userId, String codeHash, String cipher, Decision decision);
 
     @Select("SELECT id,user_id AS userId,school_code AS schoolCode,gender,valid_until AS validUntil,status,fail_reason AS failReason,reject_reason AS rejectReason,UNIX_TIMESTAMP(updated_at) AS createdAt FROM student_verify WHERE user_id=#{userId}")
     Verification byUser(long userId);
@@ -43,11 +54,8 @@ interface StudentVerifyMapper {
     @Select("SELECT code_cipher FROM student_verify WHERE id=#{id}")
     String cipher(long id);
 
-    @Update("UPDATE student_verify SET code_cipher=#{cipher},status=#{status},fail_reason=#{reason} WHERE id=#{id}")
-    int retry(long id, String cipher, int status, String reason);
-
-    @Update("UPDATE student_verify SET status=1,school_code=#{schoolCode},gender=#{gender},valid_until=#{validUntil},fail_reason=NULL,reject_reason=NULL,code_cipher=NULL,admin_id=#{adminId},reviewed_at=NOW() WHERE id=#{id} AND status=3")
-    int approve(long id, String schoolCode, int gender, LocalDate validUntil, long adminId);
+    @Update("UPDATE student_verify SET status=4,school_code=#{schoolCode},gender=#{gender},valid_until=NULL,fail_reason=NULL,reject_reason=NULL,code_cipher=NULL,admin_id=#{adminId},reviewed_at=NOW() WHERE id=#{id} AND status=3")
+    int approve(long id, String schoolCode, int gender, long adminId);
 
     @Update("UPDATE student_verify SET status=5,reject_reason=#{reason},code_cipher=NULL,admin_id=#{adminId},reviewed_at=NOW() WHERE id=#{id} AND status=3")
     int reject(long id, String reason, long adminId);

@@ -47,8 +47,8 @@ class StudentVerifyController {
     }
 
     @PostMapping("/admin/verifies/{id}/retry")
-    ApiResponse<Map<String, Object>> retry(@PathVariable long id) {
-        return ApiResponse.success(service.retry(id));
+    ApiResponse<Map<String, String>> retry(@PathVariable long id) {
+        return officialUrl(id);
     }
 
     @PostMapping("/admin/verifies/{id}/approve")

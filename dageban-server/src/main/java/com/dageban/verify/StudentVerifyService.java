@@ -3,6 +3,7 @@ package com.dageban.verify;
 import com.dageban.auth.UserMapper;
 import com.dageban.common.BusinessException;
 import com.dageban.seam.ReportVerifier;
+import com.dageban.verify.StudentVerifyMapper.Decision;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -95,41 +96,36 @@ class StudentVerifyService {
         String hash = digest(code);
         Long bound = verifications.userByHash(hash);
         if (bound != null && bound != user.id()) throw new BusinessException(DUPLICATE);
-        ReportVerifier.VerificationResult result = verifier.verify(code);
-        int status;
-        String cipher = null;
-        String school = null;
-        Integer gender = null;
-        LocalDate validUntil = null;
-        String reason = null;
-        if (result.manualReviewRequired()) {
-            status = 3;
-            cipher = encrypt(code);
-        } else if (result.approved() && user.schoolCode().equals(result.schoolCode())
-                && (result.gender() != null && (result.gender() == 1 || result.gender() == 2))
-                && result.validUntil() != null && !result.validUntil().isBefore(LocalDate.now(clock))) {
-            status = 1;
-            school = result.schoolCode();
-            gender = result.gender();
-            validUntil = result.validUntil();
-            reason = null;
-        } else {
-            status = 2;
-            reason = result.failureReason() == null ? "学校、在籍状态或报告有效期不符合要求" : result.failureReason();
-        }
+        Decision decision = decide(user, verifier.verify(code));
+        String cipher = decision.status() == 3 ? encrypt(code) : null;
         try {
-            if (verifications.idByUser(user.id()) == null) verifications.insert(user.id(), hash, cipher, status);
-            else verifications.replace(user.id(), hash, cipher, status);
+            if (verifications.idByUser(user.id()) == null) verifications.insert(user.id(), hash, cipher, decision);
+            else verifications.replace(user.id(), hash, cipher, decision);
         } catch (DuplicateKeyException ex) { throw new BusinessException(DUPLICATE); }
-        var record = verifications.byUser(user.id());
-        if (status == 1) {
-            verifications.approve(record.id(), school, gender, validUntil, 0);
-            users.updateVerification(user.id(), gender);
-            verifications.notify(user.id(), "学籍核验通过", "学籍核验已通过。", record.id());
-        } else if (status == 2) {
-            verifications.notify(user.id(), "学籍核验未通过", reason, record.id());
+        return finishVerification(verifications.byUser(user.id()));
+    }
+
+    private Decision decide(UserMapper.Account user, ReportVerifier.VerificationResult result) {
+        if (result.manualReviewRequired()) return new Decision(3, null, null, null, null);
+        String reason;
+        if (!result.approved()) reason = "在籍状态核验未通过";
+        else if (!user.schoolCode().equals(result.schoolCode())) reason = "报告学校与注册学校不符";
+        else if (result.validUntil() == null) reason = "报告缺少有效期";
+        else if (result.validUntil().isBefore(LocalDate.now(clock))) reason = "报告已过期";
+        else if (result.gender() == null || (result.gender() != 1 && result.gender() != 2)) reason = "报告性别信息无效";
+        else return new Decision(1, result.schoolCode(), result.gender(), result.validUntil(), null);
+        if (result.failureReason() != null && !result.failureReason().isBlank()) reason = result.failureReason();
+        return new Decision(2, null, null, null, reason);
+    }
+
+    private Map<String, Object> finishVerification(StudentVerifyMapper.Verification record) {
+        if (record.status() == 1 || record.status() == 4) {
+            users.updateVerification(record.userId(), record.gender());
+            verifications.notify(record.userId(), "学籍核验通过", "学籍核验已通过。", record.id());
+        } else if (record.status() == 2) {
+            verifications.notify(record.userId(), "学籍核验未通过", record.failReason(), record.id());
         }
-        return recordData(verifications.byUser(user.id()));
+        return recordData(record);
     }
 
     private Map<String, Object> recordData(StudentVerifyMapper.Verification record) {
@@ -150,37 +146,12 @@ class StudentVerifyService {
     }
 
     @Transactional
-    Map<String, Object> retry(long id) {
-        requirePending(id);
-        String code = decrypt(requireCipher(id));
-        var result = verifier.verify(code);
-        if (result.manualReviewRequired()) return recordData(requirePending(id));
-        var user = users.byId(verifications.byId(id).userId());
-        int status = result.approved() && user.schoolCode().equals(result.schoolCode())
-                && result.gender() != null && (result.gender() == 1 || result.gender() == 2)
-                && result.validUntil() != null && !result.validUntil().isBefore(LocalDate.now(clock)) ? 1 : 2;
-        if (status == 1) {
-            verifications.retry(id, null, 3, null);
-            verifications.approve(id, result.schoolCode(), result.gender(), result.validUntil(), 0);
-            users.updateVerification(user.id(), result.gender());
-            verifications.notify(user.id(), "学籍核验通过", "学籍核验已通过。", id);
-        } else {
-            String reason = result.failureReason() == null ? "学校、在籍状态或报告有效期不符合要求" : result.failureReason();
-            verifications.retry(id, null, status, reason);
-            verifications.notify(user.id(), "学籍核验未通过", reason, id);
-        }
-        return recordData(verifications.byId(id));
-    }
-
-    @Transactional
     Map<String, Object> approve(long id, long adminId, int gender) {
         var record = requirePending(id);
         if (gender != 1 && gender != 2) throw new BusinessException(VALIDATION, "gender 必须为 1 或 2");
         var user = users.byId(record.userId());
-        if (verifications.approve(id, user.schoolCode(), gender, null, adminId) == 0) throw new BusinessException(INVALID_STATE);
-        users.updateVerification(user.id(), gender);
-        verifications.notify(user.id(), "学籍核验通过", "学籍核验已通过。", id);
-        return recordData(verifications.byId(id));
+        if (verifications.approve(id, user.schoolCode(), gender, adminId) == 0) throw new BusinessException(INVALID_STATE);
+        return finishVerification(verifications.byId(id));
     }
 
     @Transactional
