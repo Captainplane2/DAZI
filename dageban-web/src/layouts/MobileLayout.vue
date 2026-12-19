@@ -1,16 +1,24 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDesktop } from '@/composables/useDesktop'
+import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notifications'
 import DesktopDownloadPanel from '@/components/DesktopDownloadPanel.vue'
+import NotifyBanner from '@/components/NotifyBanner.vue'
+import AppGuideBanner from '@/components/AppGuideBanner.vue'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const notifications = useNotificationStore()
 const { isDesktop } = useDesktop()
 
 const title = computed(() => route.meta.title || '搭个伴')
 const activeTab = computed(() => route.meta.tab || '')
 const showBack = computed(() => !route.meta.tab)
+const fullHeight = computed(() => Boolean(route.meta.fullHeight))
+const isStudent = computed(() => auth.isLoggedIn && !auth.isAdmin)
 
 const tabs = [
   { name: 'home', to: '/', icon: 'friends-o', label: '广场' },
@@ -18,6 +26,23 @@ const tabs = [
   { name: 'messages', to: '/messages', icon: 'chat-o', label: '消息' },
   { name: 'me', to: '/me', icon: 'user-o', label: '我的' }
 ]
+
+notifications.setOnKicked(() => {
+  router.replace({ name: 'login' }).catch(() => {})
+})
+
+watch(
+  isStudent,
+  (active) => {
+    if (active) notifications.connect()
+    else notifications.reset()
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  notifications.disconnect()
+})
 
 function goBack() {
   if (window.history.length > 1) router.back()
@@ -28,7 +53,7 @@ function goBack() {
 <template>
   <div class="mobile-stage" :class="{ 'is-desktop': isDesktop }" data-layout="mobile">
     <div class="mobile-frame" data-testid="mobile-frame">
-      <div class="mobile-viewport">
+      <div class="mobile-viewport" :class="{ 'is-full-height': fullHeight }">
         <van-nav-bar
           :title="title"
           :left-arrow="showBack"
@@ -38,11 +63,20 @@ function goBack() {
           :border="false"
           @click-left="showBack && goBack()"
         />
-        <main class="mobile-content">
+        <AppGuideBanner v-if="!isDesktop && route.name !== 'gathering-detail' && !fullHeight" force-show />
+        <NotifyBanner />
+        <main class="mobile-content" :class="{ 'is-full-height': fullHeight }">
           <router-view />
         </main>
         <van-tabbar v-if="activeTab" :model-value="activeTab" fixed placeholder safe-area-inset-bottom>
-          <van-tabbar-item v-for="tab in tabs" :key="tab.name" :name="tab.name" :to="tab.to" :icon="tab.icon">
+          <van-tabbar-item
+            v-for="tab in tabs"
+            :key="tab.name"
+            :name="tab.name"
+            :to="tab.to"
+            :icon="tab.icon"
+            :badge="tab.name === 'messages' && notifications.unreadCount > 0 ? notifications.unreadCount : ''"
+          >
             {{ tab.label }}
           </van-tabbar-item>
         </van-tabbar>
@@ -65,8 +99,23 @@ function goBack() {
   background: var(--dz-page-bg);
 }
 
+.mobile-viewport.is-full-height {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .mobile-content {
   padding: 12px;
+}
+
+.mobile-content.is-full-height {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* 桌面浏览器：420px 居中手机预览框 */
@@ -103,6 +152,11 @@ function goBack() {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.is-desktop .mobile-viewport.is-full-height {
+  height: 100%;
+  overflow: hidden;
 }
 
 .desktop-aside {

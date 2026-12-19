@@ -1,7 +1,9 @@
+import { Preferences } from '@capacitor/preferences'
+import { isNative } from './native'
+
 /**
  * 平台适配层：持久存储。
- * 当前为浏览器 localStorage 实现；#8 Capacitor 封装时切换为 @capacitor/preferences，
- * 因此对外统一为异步 API，调用方无需改动。
+ * Capacitor 5 原生端使用 @capacitor/preferences（持久化登录态），Web 端回退 localStorage。
  */
 function local() {
   try {
@@ -13,12 +15,24 @@ function local() {
 
 export const storage = {
   async get(key) {
+    if (isNative()) {
+      const { value } = await Preferences.get({ key })
+      return value ?? null
+    }
     return local()?.getItem(key) ?? null
   },
   async set(key, value) {
+    if (isNative()) {
+      await Preferences.set({ key, value: String(value ?? '') })
+      return
+    }
     local()?.setItem(key, value)
   },
   async remove(key) {
+    if (isNative()) {
+      await Preferences.remove({ key })
+      return
+    }
     local()?.removeItem(key)
   }
 }

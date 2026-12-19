@@ -1,8 +1,14 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { listGatherings } from '@/api/gathering'
-import { CATEGORIES, SCHOOL_SCOPES } from '@/constants/gatherings'
+import { listGatherings, listPreviewGatherings } from '@/api/gathering'
+import {
+  CATEGORIES,
+  categoryIcon,
+  formatTimeRange,
+  gatheringStatusMeta,
+  SCHOOL_SCOPES
+} from '@/constants/gatherings'
 import { resolveUserLocation } from '@/platform/geolocation'
 import { useAuthStore } from '@/stores/auth'
 import GatheringCard from '@/components/GatheringCard.vue'
@@ -25,11 +31,32 @@ const size = 20
 const loading = ref(false)
 const loadError = ref('')
 
+// 游客预览模式（GET /api/gatherings?preview=true，仅 8 个公开字段）
+const previewRecords = ref([])
+const previewLoading = ref(false)
+const previewCategory = ref('')
+
 const isStudent = computed(() => auth.isLoggedIn && auth.profile && !auth.isAdmin)
 
 async function initLocation() {
   if (!isStudent.value) return
   locationState.value = await resolveUserLocation(auth.profile.schoolCode)
+}
+
+async function fetchPreview() {
+  if (auth.isLoggedIn) return
+  previewLoading.value = true
+  try {
+    const res = await listPreviewGatherings(
+      { page: 1, size: 20, category: previewCategory.value || undefined },
+      { silent: true }
+    )
+    previewRecords.value = res?.records || []
+  } catch {
+    previewRecords.value = []
+  } finally {
+    previewLoading.value = false
+  }
 }
 
 async function fetchSquare(targetPage = 1) {
@@ -45,7 +72,6 @@ async function fetchSquare(targetPage = 1) {
       sort: filters.sort
     }
     if (filters.category) query.category = filters.category
-    // GPS 定位成功传纠偏后的 GCJ-02；拒定位时也可不传（后端同样按所属高校中心兜底）或传学校中心坐标
     if (locationState.value?.source === 'gps') {
       query.lat = locationState.value.lat
       query.lng = locationState.value.lng
@@ -71,12 +97,16 @@ watch(
   () => fetchSquare(1)
 )
 
+watch(previewCategory, () => fetchPreview())
+
 watch(isStudent, (ok) => {
   if (ok) refreshAll()
+  else if (!auth.isLoggedIn) fetchPreview()
 })
 
 onMounted(() => {
   if (isStudent.value) refreshAll()
+  else if (!auth.isLoggedIn) fetchPreview()
 })
 </script>
 
@@ -104,12 +134,61 @@ onMounted(() => {
 
     <template v-if="!auth.isLoggedIn">
       <section class="guest-card" data-testid="guest-prompt">
-        <p>登录三校校园邮箱后即可浏览岳麓山大学城实时组局、查看空位并一键报名。</p>
+        <p>游客可预览三校正在招募的公开简卡；登录校园邮箱后即可查看集合详情、实时距离、进群咨询并一键报名。</p>
         <div class="guest-actions">
           <van-button round size="small" type="primary" :to="{ name: 'login' }">立即登录</van-button>
           <van-button round size="small" plain type="primary" :to="{ name: 'register' }">校园邮箱注册</van-button>
         </div>
       </section>
+
+      <div class="category-row">
+        <button
+          type="button"
+          class="cat-chip"
+          :class="{ 'is-active': previewCategory === '' }"
+          data-preview-category=""
+          @click="previewCategory = ''"
+        >
+          全部
+        </button>
+        <button
+          v-for="cat in CATEGORIES"
+          :key="cat.value"
+          type="button"
+          class="cat-chip"
+          :class="{ 'is-active': previewCategory === cat.value }"
+          :data-preview-category="cat.value"
+          @click="previewCategory = cat.value"
+        >
+          {{ cat.icon }} {{ cat.label }}
+        </button>
+      </div>
+
+      <div v-if="previewLoading && previewRecords.length === 0" class="center-pad">
+        <van-loading>加载公开组局…</van-loading>
+      </div>
+      <div v-else-if="previewRecords.length > 0" class="card-list" data-testid="guest-preview-list">
+        <article
+          v-for="item in previewRecords"
+          :key="item.id"
+          class="preview-card"
+          :data-preview-id="item.id"
+          @click="router.push({ name: 'gathering-detail', params: { id: item.id } })"
+        >
+          <div class="preview-head">
+            <span class="cat-pill">{{ categoryIcon(item.category) }} {{ item.category }}</span>
+            <van-tag :type="gatheringStatusMeta(item.status).type" round>{{ gatheringStatusMeta(item.status).label }}</van-tag>
+          </div>
+          <h3 class="preview-title">{{ item.title }}</h3>
+          <div class="preview-meta">
+            <span>🕒 {{ formatTimeRange(item.startTime, item.endTime) }}</span>
+            <strong class="preview-seats">
+              {{ item.maxPeople - item.currentPeople > 0 ? `还差 ${item.maxPeople - item.currentPeople} 人` : '已满员' }}（{{ item.currentPeople }}/{{ item.maxPeople }}）
+            </strong>
+          </div>
+        </article>
+      </div>
+
       <HealthCard />
     </template>
 
@@ -251,14 +330,14 @@ onMounted(() => {
 }
 
 .guest-card {
-  padding: 16px;
+  padding: 14px 16px;
   border-radius: 14px;
   background: #fff;
   font-size: 13px;
   color: #646566;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .guest-card p {
@@ -269,6 +348,50 @@ onMounted(() => {
 .guest-actions {
   display: flex;
   gap: 10px;
+}
+
+.preview-card {
+  padding: 14px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(31, 31, 36, 0.05);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-pill {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f1f24;
+  background: #fff4ef;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.preview-title {
+  margin: 0;
+  font-size: 15px;
+  color: #1f1f24;
+}
+
+.preview-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #646566;
+}
+
+.preview-seats {
+  color: var(--dz-primary);
 }
 
 .location-bar {

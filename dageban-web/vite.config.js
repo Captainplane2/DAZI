@@ -72,6 +72,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         '/api': { target: proxyTarget, changeOrigin: true },
+        '/uploads': { target: proxyTarget, changeOrigin: true },
         '/ws': { target: proxyTarget, changeOrigin: true, ws: true }
       }
     },

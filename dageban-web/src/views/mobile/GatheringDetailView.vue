@@ -4,7 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showSuccessToast, showToast } from 'vant'
 import 'vant/es/toast/style'
 import 'vant/es/dialog/style'
-import { cancelGathering, getGatheringDetail, joinGathering, quitGathering } from '@/api/gathering'
+import {
+  cancelGathering,
+  getGatheringDetail,
+  getPreviewGathering,
+  joinGathering,
+  quitGathering
+} from '@/api/gathering'
 import { ErrorCode } from '@/api/errorCodes'
 import {
   categoryIcon,
@@ -20,21 +26,32 @@ import { useAuthStore } from '@/stores/auth'
 import AvatarSlots from '@/components/AvatarSlots.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import VerifyBadge from '@/components/VerifyBadge.vue'
+import AppGuideBanner from '@/components/AppGuideBanner.vue'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
 const gathering = ref(null)
+const previewMode = ref(false)
 const state = ref('loading')
 const errorText = ref('')
 const acting = ref(false)
 
 const statusMeta = computed(() => (gathering.value ? gatheringStatusMeta(gathering.value.status) : null))
+const remainingPeople = computed(() => {
+  if (!gathering.value) return 0
+  return gathering.value.remainingPeople ?? Math.max(0, gathering.value.maxPeople - gathering.value.currentPeople)
+})
 const isInitiator = computed(() => Boolean(gathering.value && auth.profile && gathering.value.initiatorId === auth.profile.id))
 const isJoined = computed(() =>
   Boolean(gathering.value && auth.profile && (gathering.value.members || []).some((m) => m.userId === auth.profile.id))
 )
+const canEnterChat = computed(() => {
+  if (previewMode.value || !gathering.value || auth.isAdmin) return false
+  if (isJoined.value) return true
+  return gathering.value.roomStatus === 1 && gathering.value.status === 1
+})
 const isPastFreeCancel = computed(() => {
   if (!gathering.value?.startTime) return false
   const startMs = new Date(gathering.value.startTime).getTime()
@@ -45,8 +62,11 @@ const isPastFreeCancel = computed(() => {
 async function load(id = route.params.id) {
   state.value = 'loading'
   errorText.value = ''
+  previewMode.value = !auth.isLoggedIn
   try {
-    gathering.value = await getGatheringDetail(id, { silent: true })
+    gathering.value = previewMode.value
+      ? await getPreviewGathering(id, { silent: true })
+      : await getGatheringDetail(id, { silent: true })
     state.value = 'ok'
   } catch (err) {
     if (err.code === ErrorCode.NOT_FOUND) {
@@ -59,6 +79,25 @@ async function load(id = route.params.id) {
       errorText.value = err?.message || '组局详情加载失败'
     }
   }
+}
+
+async function onShareLink() {
+  const url = `${window.location.origin}/gatherings/${gathering.value.id}`
+  const shareText = `【搭个伴】${gathering.value.title}（还差 ${remainingPeople.value} 人）${url}`
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: gathering.value.title, text: shareText, url })
+      return
+    }
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url)
+      showSuccessToast('分享链接已复制，可发到微信/QQ 群')
+      return
+    }
+  } catch {
+    // 取消分享或剪贴板不可用
+  }
+  showToast(url)
 }
 
 async function onJoin(force = false) {
@@ -157,25 +196,82 @@ function openMemberCard(userId) {
   router.push({ name: 'user-card', params: { id: userId } })
 }
 
-watch(() => route.params.id, (id) => id && load(id), { immediate: true })
+function openChat() {
+  router.push({ name: 'gathering-chat', params: { id: gathering.value.id } })
+}
+
+watch(
+  () => [route.params.id, auth.isLoggedIn],
+  ([id]) => id && load(id),
+  { immediate: true }
+)
 </script>
 
 <template>
   <div class="detail-page">
+    <AppGuideBanner v-if="previewMode" force-show />
+
     <div v-if="state === 'loading'" class="center-pad"><van-loading>加载组局详情…</van-loading></div>
-    <van-empty v-else-if="state === 'missing'" image="search" description="组局不存在" />
+    <van-empty v-else-if="state === 'missing'" image="search" description="组局不存在或仅限本校浏览" />
     <van-empty v-else-if="state === 'forbidden'" image="error" :description="errorText" />
     <van-empty v-else-if="state === 'error'" image="network" :description="errorText">
       <van-button round size="small" type="primary" @click="load()">重试</van-button>
     </van-empty>
 
-    <template v-else-if="gathering">
-      <section class="card">
+    <!-- H5 分享匿名简卡落地页（?preview=true，仅 8 个公开字段） -->
+    <template v-else-if="gathering && previewMode">
+      <section class="card" data-testid="share-preview-card">
         <div class="head-tags">
           <span class="cat-pill">{{ categoryIcon(gathering.category) }} {{ gathering.category }}</span>
           <van-tag :type="statusMeta.type" round data-testid="detail-status">{{ statusMeta.label }}</van-tag>
-          <van-tag v-if="gathering.genderLimit !== 0" type="warning" plain round>{{ genderLimitLabel(gathering.genderLimit) }}</van-tag>
-          <van-tag plain round>{{ schoolScopeLabel(gathering.schoolScope) }}</van-tag>
+          <van-tag type="primary" plain round>分享预览</van-tag>
+        </div>
+        <h2 class="title" data-testid="detail-title">{{ gathering.title }}</h2>
+        <dl class="info-list">
+          <dt>活动时间</dt>
+          <dd>{{ formatTimeRange(gathering.startTime, gathering.endTime) }}</dd>
+          <dt>实时空位</dt>
+          <dd data-testid="share-vacancies">
+            {{ remainingPeople > 0 ? `还差 ${remainingPeople} 人` : '已满员' }}（当前 {{ gathering.currentPeople }}/{{ gathering.maxPeople }} 人）
+          </dd>
+        </dl>
+        <p class="preview-privacy">为保护岳麓山大学城三校同学隐私，集合地点、成员名片与临时聊天室仅对已登录在校学生可见。</p>
+      </section>
+
+      <section class="action-bar share-actions" data-testid="share-login-cta">
+        <van-button
+          round
+          block
+          type="primary"
+          data-testid="share-go-login"
+          :to="{ name: 'login', query: { redirect: route.fullPath } }"
+        >
+          登录校园邮箱，查看详情并报名
+        </van-button>
+        <van-button
+          round
+          block
+          plain
+          type="primary"
+          data-testid="share-go-register"
+          :to="{ name: 'register', query: { redirect: route.fullPath } }"
+        >
+          还没有账号？三校邮箱注册
+        </van-button>
+      </section>
+    </template>
+
+    <!-- 已登录完整组局详情 -->
+    <template v-else-if="gathering">
+      <section class="card">
+        <div class="head-row">
+          <div class="head-tags">
+            <span class="cat-pill">{{ categoryIcon(gathering.category) }} {{ gathering.category }}</span>
+            <van-tag :type="statusMeta.type" round data-testid="detail-status">{{ statusMeta.label }}</van-tag>
+            <van-tag v-if="gathering.genderLimit !== 0" type="warning" plain round>{{ genderLimitLabel(gathering.genderLimit) }}</van-tag>
+            <van-tag plain round>{{ schoolScopeLabel(gathering.schoolScope) }}</van-tag>
+          </div>
+          <button type="button" class="share-btn" data-testid="share-btn" @click="onShareLink">分享</button>
         </div>
         <h2 class="title" data-testid="detail-title">{{ gathering.title }}</h2>
         <p v-if="gathering.description" class="desc">{{ gathering.description }}</p>
@@ -196,11 +292,11 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
             </span>
           </dd>
           <dt>人数规模</dt>
-          <dd>{{ gathering.minPeople }}～{{ gathering.maxPeople }} 人（当前 {{ gathering.currentPeople }} 人，剩余 {{ gathering.remainingPeople }} 空位）</dd>
+          <dd>{{ gathering.minPeople }}～{{ gathering.maxPeople }} 人（当前 {{ gathering.currentPeople }} 人，剩余 {{ remainingPeople }} 空位）</dd>
           <dt>时间窗</dt>
           <dd>开场前 {{ gathering.freeCancelMinutes }} 分钟无责退出 · 开场后 {{ gathering.attendanceWindowMinutes }} 分钟出勤确认</dd>
           <dt>聊天室</dt>
-          <dd>{{ ROOM_STATUS[gathering.roomStatus] || '已初始化' }}（实时群聊将在 #7 接入）</dd>
+          <dd>{{ ROOM_STATUS[gathering.roomStatus] || '已初始化' }}</dd>
         </dl>
       </section>
 
@@ -230,6 +326,22 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
       </section>
 
       <section class="action-bar" data-testid="detail-actions">
+        <van-button
+          v-if="canEnterChat"
+          round
+          block
+          plain
+          type="primary"
+          class="chat-entry-btn"
+          data-testid="btn-enter-chat"
+          @click="openChat"
+        >
+          {{ isJoined ? '进入组局聊天室' : '进群咨询（招募期开放）' }}
+        </van-button>
+        <div v-else-if="!auth.isAdmin" class="chat-locked-tip">
+          聊天室当前为「{{ ROOM_STATUS[gathering.roomStatus] || '仅成员可见' }}」，非成员暂不可进入
+        </div>
+
         <template v-if="isInitiator">
           <van-button
             v-if="gathering.status === 1 || gathering.status === 2"
@@ -272,7 +384,7 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
             data-testid="btn-join"
             @click="onJoin(false)"
           >
-            立即报名占位（还差 {{ gathering.remainingPeople }} 人）
+            立即报名占位（还差 {{ remainingPeople }} 人）
           </van-button>
           <div v-else class="status-note">
             {{ gathering.status === 2 ? '该组局已满员' : `该组局当前为「${statusMeta.label}」，暂不可报名` }}
@@ -304,11 +416,29 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
   box-shadow: 0 2px 10px rgba(31, 31, 36, 0.05);
 }
 
+.head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .head-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.share-btn {
+  padding: 3px 10px;
+  border: 1px solid #dcdee0;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 12px;
+  color: #646566;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .cat-pill {
@@ -331,6 +461,16 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
   line-height: 1.6;
   color: #4b4c52;
   white-space: pre-wrap;
+}
+
+.preview-privacy {
+  margin: 12px 0 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #f7f8fa;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #646566;
 }
 
 .info-list {
@@ -404,7 +544,16 @@ watch(() => route.params.id, (id) => id && load(id), { immediate: true })
 }
 
 .action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 4px 0;
+}
+
+.chat-locked-tip {
+  font-size: 12px;
+  color: #969799;
+  text-align: center;
 }
 
 .status-note {

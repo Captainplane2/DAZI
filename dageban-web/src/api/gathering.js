@@ -21,6 +21,18 @@ export function listMyGatherings({ page = 1, size = 20 } = {}, config) {
   return http.get('/api/gatherings/mine', { params: { page, size }, ...config })
 }
 
+/** GET /api/gatherings?preview=true：匿名游客广场简卡列表（仅 8 个公开字段） */
+export function listPreviewGatherings({ page = 1, size = 20, category } = {}, config) {
+  const params = { preview: true, page, size }
+  if (category) params.category = category
+  return http.get('/api/gatherings', { params, ...config })
+}
+
+/** GET /api/gatherings/{id}?preview=true：匿名 H5 分享落地页简卡（仅 8 个公开字段） */
+export function getPreviewGathering(id, config) {
+  return http.get(`/api/gatherings/${encodeURIComponent(id)}`, { params: { preview: true }, ...config })
+}
+
 /** GET /api/gatherings/{id}：组局详情（含 members、remainingPeople、roomStatus） */
 export function getGatheringDetail(id, config) {
   return http.get(`/api/gatherings/${encodeURIComponent(id)}`, config)

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 
 const apkUrl = new URL(import.meta.env.VITE_APK_DOWNLOAD_URL || '/download/dageban.apk', window.location.origin).href
+const appVersion = import.meta.env.VITE_APP_VERSION || '0.1.0-beta'
 const qrDataUrl = ref('')
 
 onMounted(async () => {
@@ -29,10 +30,12 @@ onMounted(async () => {
       <div v-else class="qr-img qr-placeholder">二维码生成中</div>
       <div class="qr-text">
         <strong>扫码下载 Android 客户端</strong>
-        <span>支持持久登录、原生定位与成局通知提醒</span>
+        <span class="version-line" data-testid="apk-version">版本：v{{ appVersion }} · Android 8.0+（Capacitor 5）</span>
+        <span>支持持久登录、原生定位、系统通知栏与实时聊天室</span>
+        <a :href="apkUrl" class="apk-link" download data-testid="apk-download-link">直接下载 APK 安装包 →</a>
       </div>
     </div>
-    <p class="hint">iPhone 用户请用 Safari 打开本站，点击「分享 → 添加到主屏幕」即可使用。</p>
+    <p class="hint">iPhone 用户请用 Safari 打开本站，点击「分享 → 添加到主屏幕」即可全屏使用。</p>
     <router-link to="/admin" class="admin-entry">管理员入口 →</router-link>
   </div>
 </template>
@@ -114,6 +117,19 @@ onMounted(async () => {
 .qr-text strong {
   font-size: 15px;
   color: #1f1f24;
+}
+
+.version-line {
+  font-size: 12px;
+  color: #969799;
+}
+
+.apk-link {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dz-primary);
+  text-decoration: none;
 }
 
 .hint {

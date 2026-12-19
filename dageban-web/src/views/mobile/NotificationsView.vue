@@ -1,48 +1,82 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { getNotifications } from '@/api/verify'
+import { onMounted } from 'vue'
+import { showSuccessToast } from 'vant'
+import 'vant/es/toast/style'
+import { useNotificationStore } from '@/stores/notifications'
 import { formatDateTime } from '@/constants/gatherings'
 
-const records = ref([])
-const total = ref(0)
-const loading = ref(false)
+const notifications = useNotificationStore()
 
-async function load() {
-  loading.value = true
+async function onMarkOne(item) {
+  if (item.isRead === 1) return
   try {
-    const res = await getNotifications({ page: 1, size: 30 })
-    records.value = res?.records || []
-    total.value = res?.total || 0
+    await notifications.markRead([item.id])
   } catch {
     // 全局处理
-  } finally {
-    loading.value = false
   }
 }
 
-onMounted(load)
+async function onMarkAll() {
+  if (notifications.unreadCount === 0) return
+  try {
+    await notifications.markAllRead()
+    showSuccessToast('已全部标为已读')
+  } catch {
+    // 全局处理
+  }
+}
+
+onMounted(() => {
+  notifications.fetchList()
+})
 </script>
 
 <template>
   <div class="messages-page">
     <section class="section-head">
-      <span>站内通知（{{ total }}）</span>
-      <button type="button" class="refresh-btn" :disabled="loading" @click="load">刷新</button>
+      <div class="head-left">
+        <span>站内通知（{{ notifications.total }}）</span>
+        <span class="ws-dot" :class="{ 'is-online': notifications.connected }" data-testid="ws-notify-status">
+          {{ notifications.connected ? '实时在线' : '轮询同步' }}
+        </span>
+      </div>
+      <div class="head-actions">
+        <button
+          v-if="notifications.unreadCount > 0"
+          type="button"
+          class="action-btn is-primary"
+          data-testid="mark-all-read"
+          @click="onMarkAll"
+        >
+          全部已读 ({{ notifications.unreadCount }})
+        </button>
+        <button type="button" class="action-btn" :disabled="notifications.loading" @click="notifications.fetchList()">刷新</button>
+      </div>
     </section>
 
-    <div v-if="loading && records.length === 0" class="center-pad"><van-loading>加载通知中…</van-loading></div>
-    <van-empty v-else-if="records.length === 0" description="暂时还没有新通知" />
+    <div v-if="notifications.loading && notifications.records.length === 0" class="center-pad">
+      <van-loading>加载通知中…</van-loading>
+    </div>
+    <van-empty v-else-if="notifications.records.length === 0" description="暂时还没有新通知" />
     <ul v-else class="notice-list" data-testid="notification-list">
-      <li v-for="item in records" :key="item.id" class="notice-card">
+      <li
+        v-for="item in notifications.records"
+        :key="item.id"
+        class="notice-card"
+        :class="{ 'is-unread': item.isRead === 0 }"
+        :data-notice-id="item.id"
+        @click="onMarkOne(item)"
+      >
         <div class="notice-row">
-          <strong>{{ item.title }}</strong>
+          <div class="notice-title">
+            <span v-if="item.isRead === 0" class="unread-dot" data-testid="unread-dot" />
+            <strong>{{ item.title }}</strong>
+          </div>
           <span class="notice-time">{{ formatDateTime(item.createdAt) }}</span>
         </div>
         <p class="notice-content">{{ item.content }}</p>
       </li>
     </ul>
-
-    <div class="ws-hint">实时通知推送（/ws/notify）与组局临时聊天室将在 #7 切片接入。</div>
   </div>
 </template>
 
@@ -57,19 +91,50 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 13px;
   font-weight: 600;
   color: #323233;
 }
 
-.refresh-btn {
-  padding: 4px 12px;
+.head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-dot {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f2f3f5;
+  color: #969799;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ws-dot.is-online {
+  background: #e8fff1;
+  color: #07c160;
+}
+
+.head-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.action-btn {
+  padding: 4px 10px;
   border: 1px solid #dcdee0;
   border-radius: 999px;
   background: #fff;
   font-size: 12px;
   color: #646566;
   cursor: pointer;
+}
+
+.action-btn.is-primary {
+  border-color: var(--dz-primary);
+  color: var(--dz-primary);
 }
 
 .center-pad {
@@ -92,6 +157,11 @@ onMounted(load)
   border-radius: 12px;
   background: #fff;
   box-shadow: 0 2px 8px rgba(31, 31, 36, 0.05);
+  cursor: pointer;
+}
+
+.notice-card.is-unread {
+  border-left: 3px solid var(--dz-primary);
 }
 
 .notice-row {
@@ -101,6 +171,20 @@ onMounted(load)
   gap: 8px;
   font-size: 14px;
   color: #1f1f24;
+}
+
+.notice-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ee0a24;
+  flex-shrink: 0;
 }
 
 .notice-time {
@@ -113,14 +197,5 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.5;
   color: #646566;
-}
-
-.ws-hint {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #fff7e6;
-  color: #ad6800;
-  font-size: 12px;
-  text-align: center;
 }
 </style>

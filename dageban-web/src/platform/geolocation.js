@@ -1,11 +1,18 @@
+import { Geolocation } from '@capacitor/geolocation'
 import { getSchoolCenter } from '@/constants/schools'
 import { wgs84ToGcj02 } from '@/utils/geo'
+import { isNative } from './native'
 
 /**
- * 平台适配层：获取当前用户 GCJ-02 位置（#8 Capacitor 封装时切至 @capacitor/geolocation）。
- * 浏览器定位拒绝、不支持或超时时，自动以所属高校默认中心坐标兜底且绝不抛错（TC-14）。
+ * 平台适配层：获取当前用户 GCJ-02 位置。
+ *  - Capacitor 5 原生端优先使用 @capacitor/geolocation
+ *  - Web/H5 端使用 navigator.geolocation
+ *  - 拒绝授予定位、不支持或超时时，自动以所属高校默认中心坐标兜底且绝不抛错（TC-14）
  */
-export function resolveUserLocation(schoolCode, { geo = globalThis.navigator?.geolocation, timeout = 5000 } = {}) {
+export async function resolveUserLocation(
+  schoolCode,
+  { geo = globalThis.navigator?.geolocation, native = isNative(), timeout = 5000 } = {}
+) {
   const fallback = () => {
     const center = getSchoolCenter(schoolCode)
     return {
@@ -16,8 +23,18 @@ export function resolveUserLocation(schoolCode, { geo = globalThis.navigator?.ge
     }
   }
 
+  if (native) {
+    try {
+      const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: false, timeout })
+      const gcj = wgs84ToGcj02(pos.coords.latitude, pos.coords.longitude)
+      return { lat: gcj.lat, lng: gcj.lng, source: 'gps', landmark: '当前位置' }
+    } catch {
+      return fallback()
+    }
+  }
+
   if (!geo || typeof geo.getCurrentPosition !== 'function') {
-    return Promise.resolve(fallback())
+    return fallback()
   }
 
   return new Promise((resolve) => {
