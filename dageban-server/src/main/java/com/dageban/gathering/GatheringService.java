@@ -73,22 +73,31 @@ class GatheringService {
 
     @Transactional
     public GatheringView join(Account account, long id, boolean force) {
+        if (account.role() != 0) throw new BusinessException(FORBIDDEN);
+        // 先锁用户再读取参与数，防止同一用户并发报名不同组局时突破上限。
+        var user = mapper.lockPublisher(account.id());
         GatheringView gathering = mapper.lockGathering(id);
         if (gathering == null) throw new BusinessException(NOT_FOUND);
         if (gathering.schoolScope == 1 && !gathering.initiatorSchool.equals(account.schoolCode())) throw new BusinessException(FORBIDDEN);
-        if (account.creditScore() < 60) throw new BusinessException(CREDIT_RESTRICTED);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (user.frozenUntil() != null && user.frozenUntil().isAfter(now)) throw new BusinessException(CREDIT_RESTRICTED);
         if (gathering.genderLimit != 0) {
-            if (account.verifyLevel() < 2) throw new BusinessException(LEVEL_REQUIRED);
-            if (account.gender() != gathering.genderLimit) throw new BusinessException(FORBIDDEN);
+            if (user.verifyLevel() < 2) throw new BusinessException(LEVEL_REQUIRED);
+            if (user.gender() != gathering.genderLimit) throw new BusinessException(FORBIDDEN);
         }
+        if (gathering.status != 1 || !gathering.startTime.isAfter(now)) throw new BusinessException(INVALID_STATE);
         Integer memberStatus = mapper.memberStatus(id, account.id());
         if (memberStatus != null && memberStatus == 1) throw new BusinessException(DUPLICATE);
+        int joined = mapper.activeParticipations(account.id());
+        if (user.creditScore() < 60 && joined >= 1) throw new BusinessException(CREDIT_RESTRICTED);
+        if (joined >= (user.verifyLevel() == 2 ? 5 : 2)) throw new BusinessException(LIMIT_EXCEEDED);
         if (!force) {
             var conflicts = mapper.conflicts(account.id(), id, gathering.startTime, gathering.endTime);
             if (!conflicts.isEmpty()) throw new BusinessException(TIME_CONFLICT, TIME_CONFLICT.message(), Map.of("conflicts", conflicts));
         }
-        if (mapper.increase(id) == 0) throw new BusinessException(INVALID_STATE);
+        if (mapper.increase(id, LocalDateTime.now(clock)) == 0) throw new BusinessException(INVALID_STATE);
         mapper.upsertMember(id, account.id());
+        if (gathering.currentPeople + 1 == gathering.maxPeople) mapper.setRoom(id, 2, null);
         return detail(account, id);
     }
 
@@ -97,8 +106,11 @@ class GatheringService {
         GatheringView gathering = mapper.lockGathering(id);
         if (gathering == null) throw new BusinessException(NOT_FOUND);
         if (gathering.initiatorId == account.id()) throw new BusinessException(LIMIT_EXCEEDED);
-        if (mapper.quitMember(id, account.id()) == 0) throw new BusinessException(DUPLICATE);
-        mapper.decrease(id);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (mapper.quitMember(id, account.id(), now) == 0 || mapper.decrease(id, now) == 0) {
+            throw new BusinessException(INVALID_STATE);
+        }
+        if (gathering.status == 2) mapper.setRoom(id, 1, null);
         return detail(account, id);
     }
 
@@ -107,15 +119,44 @@ class GatheringService {
         GatheringView gathering = mapper.lockGathering(id);
         if (gathering == null) throw new BusinessException(NOT_FOUND);
         if (gathering.initiatorId != account.id()) throw new BusinessException(FORBIDDEN);
-        if (mapper.cancel(id, account.id()) == 0) throw new BusinessException(INVALID_STATE);
-        mapper.closeRoom(id);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (mapper.cancel(id, account.id(), now) == 0) throw new BusinessException(INVALID_STATE);
+        mapper.setRoom(id, 3, now);
         return detail(account, id);
     }
 
-    @Scheduled(fixedDelay = 60000)
+    @Scheduled(fixedDelayString = "${gathering.scan-delay-ms:60000}")
     @Transactional
     public void scanStatuses() {
-        mapper.scanStatuses();
+        LocalDateTime now = LocalDateTime.now(clock);
+        // 候选查询不加锁，按主键升序锁定并复核，避免与报名反向争用状态索引。
+        for (long id : mapper.dueIds(now)) {
+            scanGathering(id, now);
+        }
+    }
+
+    private void scanGathering(long id, LocalDateTime now) {
+        GatheringView gathering = mapper.lockGathering(id);
+        if (gathering == null) return;
+        int status = gathering.status;
+        if ((status == 1 || status == 2) && !gathering.startTime.isAfter(now)) {
+            if (gathering.currentPeople < gathering.minPeople) {
+                mapper.setStatus(id, 5);
+                mapper.setRoom(id, 3, now);
+                return;
+            }
+            status = 3;
+            mapper.setStatus(id, status);
+            mapper.setRoom(id, 2, null);
+        }
+        // 补扫可能跨过开局、结束和只读三个时点，按原结束时间计算期限。
+        if (status == 3 && !gathering.endTime.isAfter(now)) {
+            mapper.setStatus(id, 4);
+            LocalDateTime readonlyAt = gathering.endTime.plusHours(24);
+            mapper.setRoom(id, readonlyAt.isAfter(now) ? 2 : 3, readonlyAt);
+        } else if (status == 4) {
+            mapper.makeRoomReadOnly(id, now);
+        }
     }
 
     @Transactional(readOnly = true)

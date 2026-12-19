@@ -13,8 +13,22 @@ import org.springframework.http.*;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+
+import java.sql.DriverManager;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import static org.awaitility.Awaitility.await;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
@@ -26,18 +40,49 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.http.HttpMethod.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "spring.datasource.url=${IT_DB_URL:jdbc:mysql://127.0.0.1:13306/dageban?serverTimezone=Asia/Shanghai}",
+        "gathering.scan-delay-ms=10",
         "spring.datasource.username=${IT_DB_USERNAME:root}", "spring.datasource.password=${IT_DB_PASSWORD:}",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=${IT_REDIS_PORT:16379}"
 })
+@DirtiesContext
+@ExtendWith(OutputCaptureExtension.class)
 class GatheringIT {
+    private static final Instant BASE = Instant.parse("2030-01-01T00:00:00Z");
+    private static volatile Instant now = BASE;
+    @AfterEach void resetClock(CapturedOutput output) {
+        now = BASE;
+        assertFalse(output.getAll().contains("Unexpected error occurred in scheduled task"), "定时扫描异常，检查测试日志");
+    }
+
+    private static final String SCHEMA = "gathering_it_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String URL = System.getenv().getOrDefault("IT_DB_URL",
+            "jdbc:mysql://127.0.0.1:13306/dageban?serverTimezone=Asia/Shanghai");
+
+    // 虚拟时间会推进全库组局，故仅复制空表，随测试上下文销毁临时库。
+    private static void schema(boolean create) throws Exception {
+        try (var connection = DriverManager.getConnection(URL, System.getenv().getOrDefault("IT_DB_USERNAME", "root"),
+                System.getenv().getOrDefault("IT_DB_PASSWORD", "")); var sql = connection.createStatement()) {
+            if (!create) {
+                sql.execute("DROP DATABASE " + SCHEMA);
+                return;
+            }
+            sql.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification")) {
+                sql.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
+            }
+        }
+    }
     private static final String PATH = "/api/gatherings";
     private static final String ADMIN = UUID.randomUUID() + "@example.org";
     private static final String PASSWORD = UUID.randomUUID().toString();
     private static final Map<String, String> MAIL = new ConcurrentHashMap<>();
 
     @DynamicPropertySource
-    static void config(DynamicPropertyRegistry registry) {
+    static void config(DynamicPropertyRegistry registry) throws Exception {
+        String isolated = URL.replaceFirst("/[^/?]+(?=\\?|$)", "/" + SCHEMA);
+        if (isolated.equals(URL)) throw new IllegalStateException("无法隔离测试库");
+        schema(true);
+        registry.add("spring.datasource.url", () -> isolated);
         String secret = UUID.randomUUID().toString();
         registry.add("JWT_SECRET", () -> secret);
         registry.add("ADMIN_EMAIL", () -> ADMIN);
@@ -47,7 +92,14 @@ class GatheringIT {
     @TestConfiguration
     static class Seams {
         @Bean @Primary Clock clockForTest() {
-            return Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneId.of("Asia/Shanghai"));
+            return new Clock() {
+                public Instant instant() { return now; }
+                public ZoneId getZone() { return ZoneId.of("Asia/Shanghai"); }
+                public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
+            };
+        }
+        @Bean AutoCloseable cleanupSchema() {
+            return () -> schema(false);
         }
         @Bean @Primary EmailSender mailbox() { return (recipient, subject, content) -> MAIL.put(recipient, content); }
     }
@@ -262,6 +314,147 @@ class GatheringIT {
         assertEquals(1, reopened.required("currentPeople").asInt());
         request(POST, PATH + "/" + id + "/cancel", host, Map.of(), 0);
         assertEquals(5, request(GET, PATH + "/" + id, host, null, 0).required("status").asInt());
+    }
+
+    private String publish(String host, int hour, int max) {
+        var payload = draft("运动");
+        payload.put("startTime", "2030-01-01T%02d:00:00".formatted(hour));
+        payload.put("endTime", "2030-01-01T%02d:00:00".formatted(hour + 2));
+        payload.put("minPeople", 2);
+        payload.put("maxPeople", max);
+        return PATH + "/" + request(POST, PATH, host, payload, 0).required("id").asText();
+    }
+
+    private void state(String path, String token, int status, int room, int count) {
+        var view = request(GET, path, token, null, 0);
+        assertEquals(status, view.required("status").asInt(), "组局状态");
+        assertEquals(room, view.required("roomStatus").asInt(), "房间状态");
+        assertEquals(count, view.required("currentPeople").asInt());
+        assertEquals(count, view.required("members").size());
+    }
+
+    @Test
+    void fullQuitRejoinRestoresOneMembership() {
+        String host = student("HNU"), guest = student("HNU");
+        String path = publish(host, 10, 2);
+        request(POST, path + "/join", guest, Map.of(), 0);
+        state(path, host, 2, 2, 2);
+        request(POST, path + "/quit", guest, Map.of(), 0);
+        state(path, host, 1, 1, 1);
+        request(POST, path + "/quit", guest, Map.of(), 40902);
+        request(POST, path + "/join", guest, Map.of(), 0);
+        state(path, host, 2, 2, 2);
+        request(POST, path + "/cancel", host, Map.of(), 0);
+        state(path, host, 5, 3, 2);
+    }
+
+    @Test
+    void lv1LimitExcludesHostingAndCannotBeForced() {
+        String guest = student("HNU");
+        publish(guest, 16, 3);
+        String first = publish(student("HNU"), 10, 3);
+        String second = publish(student("HNU"), 12, 3);
+        String third = publish(student("HNU"), 14, 3);
+        request(POST, first + "/join", guest, Map.of(), 0);
+        request(POST, second + "/join", guest, Map.of(), 0);
+        request(POST, third + "/join", guest, Map.of("force", true), 40903);
+        request(POST, first + "/quit", guest, Map.of(), 0);
+        request(POST, third + "/join", guest, Map.of(), 0);
+    }
+
+    @Autowired JdbcTemplate jdbc;
+
+    @Test
+    void creditAndFreezeApplyEvenWithForce() {
+        String guest = student("HNU");
+        String first = publish(student("HNU"), 10, 3);
+        String second = publish(student("HNU"), 12, 3);
+        long id = request(GET, publish(guest, 15, 3), guest, null, 0).required("initiatorId").asLong();
+        // 信用模块尚无调整接口，只为本用例新注册的用户准备初始信用数据。
+        jdbc.update("UPDATE `user` SET frozen_until='2030-01-01 09:00:00' WHERE id=?", id);
+        var force = Map.of("force", true);
+        request(POST, first + "/join", guest, force, 40304);
+        jdbc.update("UPDATE `user` SET credit_score=59 WHERE id=?", id);
+        now = BASE.plus(Duration.ofHours(1));
+        request(POST, first + "/join", guest, force, 0);
+        request(POST, second + "/join", guest, force, 40304);
+    }
+
+    @Test
+    void fiveContendersForLastSeat() throws Exception {
+        String host = student("HNU");
+        String path = publish(host, 10, 2);
+        var guests = java.util.stream.IntStream.range(0, 5).mapToObj(i -> student("HNU")).toList();
+        var gate = new CyclicBarrier(5);
+        var pool = Executors.newFixedThreadPool(5);
+        try {
+            var results = guests.stream().map(token -> pool.submit(() -> {
+                var headers = new HttpHeaders();
+                headers.setBearerAuth(token);
+                gate.await(5, TimeUnit.SECONDS);
+                var response = http.postForEntity(path + "/join", new HttpEntity<>(Map.of(), headers), JsonNode.class);
+                int code = response.getBody().required("code").asInt();
+                assertEquals(code == 0 ? 200 : 409, response.getStatusCode().value());
+                return code;
+            })).toList();
+            var codes = new java.util.ArrayList<Integer>();
+            for (var result : results) codes.add(result.get(10, TimeUnit.SECONDS));
+            assertEquals(List.of(0, 40902, 40902, 40902, 40902), codes.stream().sorted().toList());
+            state(path, host, 2, 2, 2);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentPublishingDuringScanKeepsFutureRoomsOpen() throws Exception {
+        String host = student("HNU");
+        String due = publish(host, 10, 3);
+        request(POST, due + "/join", student("HNU"), Map.of(), 0);
+        var hosts = java.util.stream.IntStream.range(0, 4).mapToObj(i -> student("HNU")).toList();
+        var gate = new CyclicBarrier(hosts.size(), () -> now = BASE.plus(Duration.ofHours(4)));
+        var pool = Executors.newFixedThreadPool(hosts.size());
+        try {
+            var results = hosts.stream().map(token -> pool.submit(() -> {
+                gate.await(5, TimeUnit.SECONDS);
+                String path = publish(token, 16, 3);
+                state(path, token, 1, 1, 1);
+                return path;
+            })).toList();
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> state(due, host, 4, 2, 2));
+            for (var result : results) state(result.get(10, TimeUnit.SECONDS), host, 1, 1, 1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void schedulerStartsCancelsAndDelaysReadOnlyForOneDay() {
+        String host = student("HNU"), guest = student("HNU");
+        String active = publish(host, 10, 3);
+        String shortHanded = publish(student("HNU"), 10, 3);
+        String overlap = publish(student("HNU"), 11, 3);
+        request(POST, active + "/join", guest, Map.of(), 0);
+        now = BASE.plus(Duration.ofHours(2));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            state(active, host, 3, 2, 2);
+            state(shortHanded, host, 5, 3, 1);
+        });
+        request(POST, active + "/quit", guest, Map.of(), 40902);
+        request(POST, active + "/cancel", host, Map.of(), 40902);
+        request(POST, active + "/join", student("HNU"), Map.of("force", true), 40902);
+        var data = request(POST, overlap + "/join", guest, Map.of(), 40901);
+        assertEquals("周末一起去", data.required("conflicts").get(0).required("title").asText());
+        request(POST, overlap + "/join", guest, Map.of("force", true), 0);
+        now = BASE.plus(Duration.ofHours(4));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> state(active, host, 4, 2, 2));
+        now = BASE.plus(Duration.ofHours(28)).minusSeconds(1);
+        String viewer = student("HNU");
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> state(overlap, viewer, 4, 2, 2));
+        state(active, viewer, 4, 2, 2);
+        now = now.plusSeconds(1);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> state(active, viewer, 4, 3, 2));
+        state(overlap, viewer, 4, 2, 2);
     }
 
     @Test
