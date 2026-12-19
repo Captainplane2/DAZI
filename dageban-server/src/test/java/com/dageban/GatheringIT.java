@@ -140,6 +140,84 @@ class GatheringIT {
     }
 
     @Test
+    void guestPreviewExposesOnlyPublicCardsAndKeepsPrivateEndpointsProtected() {
+        var publicDraft = draft("游客分类" + UUID.randomUUID().toString().substring(0, 8));
+        publicDraft.put("schoolScope", 2);
+        var published = request(POST, PATH, student("CSU"), publicDraft, 0);
+        long id = published.required("id").asLong();
+        String preview = PATH + "?preview=true&page=1&size=20&category=" + publicDraft.get("category");
+
+        var page = request(GET, preview, null, null, 0);
+        assertEquals(1, page.required("total").asInt());
+        var card = page.required("records").get(0);
+        var fields = new java.util.HashSet<String>();
+        card.fieldNames().forEachRemaining(fields::add);
+        assertEquals(java.util.Set.of("id", "title", "category", "startTime", "endTime", "status", "currentPeople", "maxPeople"), fields);
+        assertEquals(id, card.required("id").asLong());
+        String detail = PATH + "/" + id;
+        assertEquals(card, request(GET, detail + "?preview=true", null, null, 0));
+        for (String path : List.of(PATH, detail, detail + "?preview=false", PATH + "/mine?preview=true",
+                detail + "/messages?preview=true", "/api/users/1?preview=true", "/api/notifications?preview=true")) {
+            request(GET, path, null, null, 40101);
+        }
+        var anonymous = new TestRestTemplate();
+        anonymous.getRestTemplate().setRequestFactory(new org.springframework.http.client.JdkClientHttpRequestFactory());
+        for (String path : List.of(PATH, detail + "/join", detail + "/quit", detail + "/cancel", "/api/files/upload")) {
+            var upload = new org.springframework.util.LinkedMultiValueMap<String, Object>();
+            upload.add("file", new org.springframework.core.io.ByteArrayResource(new byte[] {1}) {
+                @Override public String getFilename() { return "test.png"; }
+            });
+            var result = anonymous.postForEntity(http.getRootUri() + path + "?preview=true",
+                    path.equals("/api/files/upload") ? upload : null, JsonNode.class);
+            assertEquals(HttpStatus.UNAUTHORIZED, result.getStatusCode(), path);
+            assertEquals(40101, result.getBody().required("code").asInt(), path);
+        }
+        var student = student("HNU");
+        assertTrue(request(GET, detail, student, null, 0).has("members"));
+        assertEquals(card, request(GET, detail + "?preview=true", student, null, 0));
+    }
+
+    @Test
+    void guestPreviewFiltersCountsAndRefreshesAtCapacityAndStartTime() {
+        String category = UUID.randomUUID().toString().substring(0, 8);
+        var body = draft(category);
+        body.put("schoolScope", 1);
+        long local = request(POST, PATH, student("CSU"), body, 0).required("id").asLong();
+        request(GET, PATH + "/" + local + "?preview=true", null, null, 40401);
+        request(GET, PATH + "/99999999?preview=true", null, null, 40401);
+        body.put("schoolScope", 2);
+        body.put("minPeople", 2);
+        body.put("maxPeople", 2);
+        String host = student("CSU");
+        String member = student("HNU");
+        long first = request(POST, PATH, host, body, 0).required("id").asLong();
+        long second = request(POST, PATH, member, body, 0).required("id").asLong();
+        String query = PATH + "?preview=true&category=" + category + "&schoolScope=1&size=1&page=";
+        var page = request(GET, query + 2, null, null, 0);
+        assertEquals(2, page.required("total").asInt());
+        assertEquals(2, page.required("page").asInt());
+        assertEquals(1, page.required("records").size());
+        assertEquals(second, page.required("records").get(0).required("id").asLong());
+        String detail = PATH + "/" + first;
+        String preview = detail + "?preview=true";
+        request(POST, detail + "/join", member, Map.of("force", true), 0);
+        var full = request(GET, preview, null, null, 0);
+        assertEquals(2, full.required("status").asInt());
+        assertEquals(full.required("maxPeople"), full.required("currentPeople"));
+        assertEquals(full, request(GET, query + 1, null, null, 0).required("records").get(0));
+        request(POST, detail + "/quit", member, null, 0);
+        assertEquals(1, request(GET, preview, null, null, 0).required("currentPeople").asInt());
+        request(POST, detail + "/cancel", host, null, 0);
+        request(GET, preview, null, null, 40401);
+        assertEquals(1, request(GET, query + 1, null, null, 0).required("total").asInt());
+        now = Instant.parse("2030-01-02T03:00:00Z");
+        request(GET, PATH + "/" + second + "?preview=true", null, null, 40401);
+        assertEquals(0, request(GET, query + 1, null, null, 0).required("total").asInt());
+        now = Instant.parse("2030-01-02T06:00:00Z");
+        request(GET, PATH + "/" + second + "?preview=true", null, null, 40401);
+    }
+
+    @Test
     void wordListFollowsPagingContract() {
         String admin = login(ADMIN);
         var page = request(GET, "/api/admin/sensitive-words?page=2&size=1", admin, null, 0);

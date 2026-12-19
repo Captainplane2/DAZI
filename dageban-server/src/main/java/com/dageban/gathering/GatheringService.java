@@ -203,6 +203,23 @@ public class GatheringService {
         return view;
     }
 
+    public record PublicCard(long id, String title, String category, LocalDateTime startTime, LocalDateTime endTime,
+                             int status, int currentPeople, int maxPeople) {}
+
+    @Transactional(readOnly = true)
+    public Page<PublicCard> preview(int page, int size, String category) {
+        long offset = Page.offset(page, size);
+        LocalDateTime now = LocalDateTime.now(clock);
+        return new Page<>(mapper.previewPage(now, category, offset, size), mapper.previewCount(now, category), page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public PublicCard previewDetail(long id) {
+        var card = mapper.preview(id, LocalDateTime.now(clock));
+        if (card == null) throw new BusinessException(NOT_FOUND);
+        return card;
+    }
+
     record Filter(Long mineId, String school, int scope, String category, Point origin, boolean byDistance, LocalDateTime now) {}
 
     @Transactional(readOnly = true)

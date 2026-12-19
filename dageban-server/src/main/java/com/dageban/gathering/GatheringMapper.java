@@ -5,6 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+import com.dageban.gathering.GatheringService.PublicCard;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -50,6 +51,33 @@ interface GatheringMapper {
 
     @Select("SELECT * FROM gathering WHERE id = #{id} FOR UPDATE")
     GatheringView lockGathering(long id);
+
+    @Select("""
+            SELECT id, title, category, start_time, end_time, status, current_people, max_people
+            FROM gathering
+            WHERE id = #{id} AND school_scope = 2 AND status IN (1, 2) AND start_time > #{now}
+            """)
+    PublicCard preview(long id, LocalDateTime now);
+
+    @Select("""
+            <script>
+            SELECT id, title, category, start_time, end_time, status, current_people, max_people
+            FROM gathering
+            WHERE school_scope = 2 AND status IN (1, 2) AND start_time &gt; #{now}
+            <if test=\"category != null and category != ''\">AND category = #{category}</if>
+            ORDER BY start_time, id LIMIT #{offset}, #{size}
+            </script>
+            """)
+    List<PublicCard> previewPage(LocalDateTime now, String category, long offset, int size);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM gathering
+            WHERE school_scope = 2 AND status IN (1, 2) AND start_time &gt; #{now}
+            <if test=\"category != null and category != ''\">AND category = #{category}</if>
+            </script>
+            """)
+    long previewCount(LocalDateTime now, String category);
 
     @Select("SELECT status FROM gathering_member WHERE gathering_id = #{gatheringId} AND user_id = #{userId}")
     Integer memberStatus(long gatheringId, long userId);

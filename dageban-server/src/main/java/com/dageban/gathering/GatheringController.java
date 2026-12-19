@@ -20,6 +20,12 @@ class GatheringController {
         return ApiResponse.success(service.publish(account, request));
     }
 
+    @GetMapping(params = "preview=true")
+    ApiResponse<Page<GatheringService.PublicCard>> preview(@RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) String category) {
+        return ApiResponse.success(service.preview(page, size, category));
+    }
+
     @GetMapping
     ApiResponse<Page<GatheringView>> square(@RequestAttribute Account account,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size,
@@ -33,6 +39,11 @@ class GatheringController {
     ApiResponse<Page<GatheringView>> mine(@RequestAttribute Account account,
             @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.success(service.mine(account, page, size));
+    }
+
+    @GetMapping(value = "/{id:[0-9]+}", params = "preview=true")
+    ApiResponse<GatheringService.PublicCard> previewDetail(@PathVariable long id) {
+        return ApiResponse.success(service.previewDetail(id));
     }
 
     @GetMapping("/{id}")

@@ -25,6 +25,10 @@ class AuthConfiguration implements WebMvcConfigurer {
         registry.addInterceptor(new HandlerInterceptor() {
             @Override
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+                if (handler instanceof org.springframework.web.method.HandlerMethod method
+                        && method.getBeanType().getName().equals("com.dageban.gathering.GatheringController")
+                        && (method.getMethod().getName().equals("preview") || method.getMethod().getName().equals("previewDetail"))
+                        && "GET".equals(request.getMethod()) && "true".equals(request.getParameter("preview"))) return true;
                 var identity = tokens.authenticate(request.getHeader(HttpHeaders.AUTHORIZATION));
                 request.setAttribute("account", status.requireActive(identity));
                 return true;
