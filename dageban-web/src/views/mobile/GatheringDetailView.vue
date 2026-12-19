@@ -27,6 +27,9 @@ import AvatarSlots from '@/components/AvatarSlots.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import VerifyBadge from '@/components/VerifyBadge.vue'
 import AppGuideBanner from '@/components/AppGuideBanner.vue'
+import ReviewModal from '@/components/ReviewModal.vue'
+import ReportModal from '@/components/ReportModal.vue'
+import { attendanceStatusMeta, isInReviewWindow } from '@/constants/credit'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,6 +40,11 @@ const previewMode = ref(false)
 const state = ref('loading')
 const errorText = ref('')
 const acting = ref(false)
+const reviewedIds = ref(new Set())
+const reviewModalShow = ref(false)
+const reviewTarget = ref(null)
+const reportModalShow = ref(false)
+const reportConfig = ref({ targetType: 2, targetId: null, targetLabel: '', appealHint: false })
 
 const statusMeta = computed(() => (gathering.value ? gatheringStatusMeta(gathering.value.status) : null))
 const remainingPeople = computed(() => {
@@ -47,6 +55,14 @@ const isInitiator = computed(() => Boolean(gathering.value && auth.profile && ga
 const isJoined = computed(() =>
   Boolean(gathering.value && auth.profile && (gathering.value.members || []).some((m) => m.userId === auth.profile.id))
 )
+const myMember = computed(() =>
+  (gathering.value?.members || []).find((m) => m.userId === auth.profile?.id) || null
+)
+const initiatorMember = computed(() =>
+  (gathering.value?.members || []).find((m) => m.role === 1) || null
+)
+const canReviewPeers = computed(() => Boolean(isJoined.value && isInReviewWindow(gathering.value)))
+const canReportMembers = computed(() => Boolean(isJoined.value && gathering.value && [3, 4].includes(gathering.value.status)))
 const canEnterChat = computed(() => {
   if (previewMode.value || !gathering.value || auth.isAdmin) return false
   if (isJoined.value) return true
@@ -200,6 +216,29 @@ function openChat() {
   router.push({ name: 'gathering-chat', params: { id: gathering.value.id } })
 }
 
+function openAttendance() {
+  router.push({ name: 'gathering-attendance', params: { id: gathering.value.id } })
+}
+
+function openReviewFor(member) {
+  reviewTarget.value = member
+  reviewModalShow.value = true
+}
+
+function onReviewed(userId) {
+  reviewedIds.value = new Set([...reviewedIds.value, userId])
+}
+
+function openReportFor(member, { appealHint = false } = {}) {
+  reportConfig.value = {
+    targetType: member.role === 1 ? 2 : 1,
+    targetId: member.userId,
+    targetLabel: `${member.nickname}（${member.role === 1 ? '发起人' : '成员'}）`,
+    appealHint
+  }
+  reportModalShow.value = true
+}
+
 watch(
   () => [route.params.id, auth.isLoggedIn],
   ([id]) => id && load(id),
@@ -317,15 +356,70 @@ watch(
               <div class="member-name">
                 <strong>{{ m.nickname }}</strong>
                 <van-tag v-if="m.role === 1" type="primary" plain round>发起人</van-tag>
+                <van-tag
+                  v-if="attendanceStatusMeta(m.attendanceStatus)"
+                  :type="attendanceStatusMeta(m.attendanceStatus).type"
+                  round
+                  data-testid="member-attendance-tag"
+                >
+                  {{ attendanceStatusMeta(m.attendanceStatus).label }}
+                </van-tag>
               </div>
               <div class="member-sub">{{ schoolName(m.schoolCode) }}</div>
             </div>
-            <VerifyBadge :verify-level="m.verifyLevel" :school-code="m.schoolCode" :gender="m.gender" />
+            <div class="member-right">
+              <VerifyBadge :verify-level="m.verifyLevel" :school-code="m.schoolCode" :gender="m.gender" />
+              <div v-if="m.userId !== auth.profile?.id && (canReviewPeers || canReportMembers)" class="member-ops" @click.stop>
+                <button
+                  v-if="canReviewPeers"
+                  type="button"
+                  class="op-btn is-review"
+                  :disabled="reviewedIds.has(m.userId)"
+                  :data-review-member="m.userId"
+                  @click="openReviewFor(m)"
+                >
+                  {{ reviewedIds.has(m.userId) ? '已评价' : '评价' }}
+                </button>
+                <button
+                  v-if="canReportMembers"
+                  type="button"
+                  class="op-btn is-report"
+                  :data-report-member="m.userId"
+                  @click="openReportFor(m)"
+                >
+                  举报
+                </button>
+              </div>
+            </div>
           </li>
         </ul>
       </section>
 
+      <section v-if="myMember?.attendanceStatus === 2 && initiatorMember" class="appeal-banner" data-testid="wrong-noshow-banner">
+        <p>你已被标记为「爽约」（-10 分）。如你实际已到场被误标，可提交申诉由管理员调阅聊天记录裁决退分。</p>
+        <van-button
+          size="small"
+          round
+          type="danger"
+          plain
+          data-testid="btn-appeal-noshow"
+          @click="openReportFor(initiatorMember, { appealHint: true })"
+        >
+          申诉被误标爽约
+        </van-button>
+      </section>
+
       <section class="action-bar" data-testid="detail-actions">
+        <van-button
+          v-if="isInitiator && gathering.status === 3"
+          round
+          block
+          type="success"
+          data-testid="btn-attendance"
+          @click="openAttendance"
+        >
+          现场出勤点名（三段式时间窗）
+        </van-button>
         <van-button
           v-if="canEnterChat"
           round
@@ -392,6 +486,23 @@ watch(
         </template>
       </section>
     </template>
+
+    <ReviewModal
+      v-if="gathering"
+      v-model:show="reviewModalShow"
+      :gathering-id="gathering.id"
+      :target-member="reviewTarget"
+      @submitted="onReviewed"
+    />
+    <ReportModal
+      v-if="gathering"
+      v-model:show="reportModalShow"
+      :target-type="reportConfig.targetType"
+      :target-id="reportConfig.targetId"
+      :target-label="reportConfig.targetLabel"
+      :gathering-id="gathering.id"
+      :appeal-hint="reportConfig.appealHint"
+    />
   </div>
 </template>
 
@@ -541,6 +652,60 @@ watch(
 .member-sub {
   font-size: 12px;
   color: #969799;
+}
+
+.member-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.member-ops {
+  display: flex;
+  gap: 6px;
+}
+
+.op-btn {
+  padding: 2px 8px;
+  border: 1px solid #dcdee0;
+  border-radius: 999px;
+  background: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.op-btn.is-review {
+  border-color: var(--dz-primary);
+  color: var(--dz-primary);
+}
+
+.op-btn.is-report {
+  border-color: #ee0a24;
+  color: #ee0a24;
+}
+
+.op-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.appeal-banner {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fff1f0;
+  border: 1px solid #ffccc7;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: #cf1322;
+}
+
+.appeal-banner p {
+  margin: 0;
+  line-height: 1.5;
 }
 
 .action-bar {

@@ -52,3 +52,8 @@ export function quitGathering(id, config) {
 export function cancelGathering(id, config) {
   return http.post(`/api/gatherings/${encodeURIComponent(id)}/cancel`, null, config)
 }
+
+/** PUT /api/gatherings/{id}/attendance：发起人提交三段式现场出勤点名 → 更新后的组局详情 */
+export function submitAttendance(id, items, config) {
+  return http.put(`/api/gatherings/${encodeURIComponent(id)}/attendance`, { items }, config)
+}

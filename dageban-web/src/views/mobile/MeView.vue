@@ -52,6 +52,10 @@ async function onLogout() {
       </div>
     </section>
 
+    <div v-if="auth.profile.creditScore < 60" class="credit-warn" data-testid="me-credit-warn">
+      当前信用分低于 60，暂不可发起新组局且最多同时参与 1 个未结束组局。
+    </div>
+
     <van-cell-group inset class="me-menu">
       <van-cell title="我的组局" icon="friends-o" is-link :to="{ name: 'my-gatherings' }" />
       <van-cell title="编辑资料" icon="edit" is-link :to="{ name: 'profile-edit' }" />
@@ -63,7 +67,7 @@ async function onLogout() {
         :value="auth.profile.verifyLevel >= 2 ? '已核验' : '升级 Lv2'"
         :to="{ name: 'verify' }"
       />
-      <van-cell title="信用分流水" icon="balance-list-o" is-link @click="comingSoon('#10')" />
+      <van-cell title="信用分流水" icon="balance-list-o" is-link :to="{ name: 'credit-logs' }" />
       <van-cell v-if="auth.isAdmin" title="进入管理后台" icon="setting-o" is-link to="/admin" />
     </van-cell-group>
 
@@ -138,6 +142,15 @@ async function onLogout() {
 
 .me-menu {
   margin: 0;
+}
+
+.credit-warn {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff1f0;
+  color: #cf1322;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .me-logout {

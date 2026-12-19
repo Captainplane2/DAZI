@@ -15,6 +15,7 @@ import { resolveAssetUrl } from '@/platform/native'
 import { useAuthStore } from '@/stores/auth'
 import UserAvatar from '@/components/UserAvatar.vue'
 import LocationPicker from '@/components/LocationPicker.vue'
+import ReportModal from '@/components/ReportModal.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +34,13 @@ const textInput = ref('')
 const uploading = ref(false)
 const showLocationSheet = ref(false)
 const pickedLocation = ref({ poiId: '', locationName: '', address: '', lat: null, lng: null })
+const reportMsgShow = ref(false)
+const reportMsgTarget = ref(null)
+
+function reportMessage(msg) {
+  reportMsgTarget.value = msg
+  reportMsgShow.value = true
+}
 
 const listEl = ref(null)
 const fileInputEl = ref(null)
@@ -323,6 +331,14 @@ onBeforeUnmount(() => wsClient?.stop())
                   {{ ROLE_TAG_META[msg.roleTag].label }}
                 </van-tag>
                 <span class="msg-time">{{ formatDateTime(msg.createdAt) }}</span>
+                <button
+                  v-if="msg.id != null && msg.senderId !== auth.profile?.id"
+                  type="button"
+                  class="msg-report-btn"
+                  @click="reportMessage(msg)"
+                >
+                  举报
+                </button>
               </div>
 
               <div v-if="msg.msgType === 1" class="bubble bubble-text">{{ msg.content }}</div>
@@ -377,6 +393,13 @@ onBeforeUnmount(() => wsClient?.stop())
         发送该位置卡片
       </van-button>
     </van-popup>
+    <ReportModal
+      v-model:show="reportMsgShow"
+      :target-type="4"
+      :target-id="reportMsgTarget?.id"
+      :target-label="reportMsgTarget ? `${reportMsgTarget.senderNickname} 的聊天消息` : ''"
+      :gathering-id="gatheringId"
+    />
   </div>
 </template>
 
@@ -509,6 +532,19 @@ onBeforeUnmount(() => wsClient?.stop())
 .sender-name {
   color: #646566;
   font-weight: 500;
+}
+
+.msg-report-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #969799;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.msg-report-btn:hover {
+  color: #ee0a24;
 }
 
 .bubble {

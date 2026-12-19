@@ -9,7 +9,6 @@ const env = [
 ]
 
 const roadmap = [
-  { issue: '#11', title: '局后评价与举报聊天取证裁决' },
   { issue: '#13', title: '用户检索列表与违规动态下架' }
 ]
 </script>
