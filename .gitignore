@@ -42,3 +42,9 @@ logs/
 *.iml
 .DS_Store
 Thumbs.db
+
+# AI Collaboration & Local Docs
+.trae/
+.cursor/
+AGENTS.md
+docs/
