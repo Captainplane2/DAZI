@@ -18,14 +18,17 @@ class UserController {
         }
     }
 
-    record Card(long id, String nickname, String avatar, String schoolCode, int verifyLevel, int gender) {}
+    record Card(long id, String nickname, String avatar, String schoolCode, int verifyLevel, int gender, java.util.Map<String, Long> tagCounts) {}
     record Update(@NotBlank @Size(max = 30) String nickname, @Size(max = 255) String avatar) {}
     record Status(@NotNull @Min(1) @Max(2) Integer status) {}
 
     private final UserMapper users;
     private final AccountStatus status;
 
-    UserController(UserMapper users, AccountStatus status) {
+    private final com.dageban.social.ReviewController reviews;
+
+    UserController(UserMapper users, AccountStatus status, com.dageban.social.ReviewController reviews) {
+        this.reviews = reviews;
         this.users = users;
         this.status = status;
     }
@@ -46,7 +49,7 @@ class UserController {
         var user = users.byId(id);
         if (user == null) throw new BusinessException(ErrorCode.NOT_FOUND);
         return ApiResponse.success(new Card(user.id(), user.nickname(), user.avatar(), user.schoolCode(),
-                user.verifyLevel(), user.gender()));
+                user.verifyLevel(), user.gender(), reviews.tagCounts(id)));
     }
 
     @PutMapping("/admin/users/{id}/status")

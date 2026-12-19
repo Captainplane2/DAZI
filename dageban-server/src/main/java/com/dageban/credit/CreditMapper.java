@@ -26,5 +26,5 @@ interface CreditMapper {
             INSERT INTO credit_log (user_id, change_val, balance_after, reason_type, ref_gathering_id, created_at)
             VALUES (#{userId}, #{change}, #{balance}, #{reason}, #{gatheringId}, #{now})
             """)
-    void insertLog(long userId, int change, int balance, CreditService.Reason reason, long gatheringId, LocalDateTime now);
+    void insertLog(long userId, int change, int balance, CreditService.Reason reason, Long gatheringId, LocalDateTime now);
 }
