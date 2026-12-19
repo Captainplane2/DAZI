@@ -67,7 +67,7 @@ class GatheringIT {
                 return;
             }
             sql.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification")) {
+            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log")) {
                 sql.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
             }
         }
@@ -441,6 +441,79 @@ class GatheringIT {
     }
 
     @Autowired JdbcTemplate jdbc;
+
+    @Autowired Clock clock;
+
+    @Test
+    void attendanceArchivesPendingAtDeadlineWithoutPenalty() {
+        String host = student("HNU"), guest = student("HNU");
+        String path = publish(host, 12, 2);
+        var view = request(POST, path + "/join", guest, null, 0);
+        long guestId = view.required("members").get(1).required("userId").asLong();
+        var deadline = java.time.LocalDateTime.parse(view.required("startTime").asText())
+                .plusMinutes(view.required("attendanceWindowMinutes").asInt());
+        now = deadline.atZone(clock.getZone()).toInstant().minusSeconds(1);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> state(path, host, 3, 2, 2));
+        assertEquals(0, request(GET, path, host, null, 0).required("members").get(1).required("attendanceStatus").asInt());
+        now = now.plusSeconds(1);
+        request(PUT, path + "/attendance", host, Map.of("items", List.of(mark(guestId, 2))), 42201);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            var member = request(GET, path, guest, null, 0).required("members").get(1);
+            assertEquals(1, member.required("attendanceStatus").asInt());
+            assertEquals(deadline, java.time.LocalDateTime.parse(member.required("attendanceAt").asText()));
+        });
+        assertEquals(80, request(GET, "/api/user/profile", guest, null, 0).required("creditScore").asInt());
+    }
+
+    private Map<String, Object> mark(long id, int status) {
+        return Map.of("userId", id, "attendanceStatus", status);
+    }
+
+    @Test
+    void attendanceLocksResultsAndChargesNoShowOnce() {
+        now = Instant.parse("2030-01-01T06:00:00Z");
+        String host = student("HNU"), guest = student("HNU"), other = student("HNU");
+        var draft = draft("自习");
+        draft.put("startTime", "2030-01-01T20:00:00");
+        draft.put("endTime", "2030-01-01T21:30:00");
+        String path = PATH + "/" + request(POST, PATH, host, draft, 0).required("id").asLong();
+        String url = path + "/attendance";
+        request(POST, path + "/join", guest, null, 0);
+        var view = request(POST, path + "/join", other, null, 0);
+        long id = view.required("members").get(1).required("userId").asLong();
+        long present = view.required("members").get(2).required("userId").asLong();
+        var absent = Map.of("items", List.of(mark(id, 2)));
+        request(PUT, url, host, absent, 42201);
+        var start = java.time.LocalDateTime.parse(view.required("startTime").asText()).atZone(clock.getZone()).toInstant();
+        now = start.plusSeconds(899);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(3, request(GET, path, host, null, 0).required("status").asInt()));
+        request(PUT, url, guest, absent, 40303);
+        request(PUT, url, host, absent, 42201);
+        request(PUT, url, host, Map.of("items", List.of()), 40001);
+        request(PUT, url, host, Map.of("items", List.of(mark(id, 3))), 40001);
+        request(PUT, url, host, Map.of("items", List.of(mark(id, 1), mark(id, 1))), 40001);
+        request(PUT, url, host, Map.of("items", List.of(mark(present, 1))), 0);
+        now = now.plusSeconds(1);
+        request(PUT, url, host, Map.of("items", List.of(mark(id, 2), mark(Long.MAX_VALUE, 1))), 40303);
+        request(PUT, url, host, Map.of("items", List.of(mark(id, 2), mark(present, 2))), 40902);
+        request(PUT, url, host, absent, 0);
+        request(PUT, url, host, absent, 40902);
+        var members = request(GET, path, host, null, 0).required("members");
+        assertEquals(2, members.get(1).required("attendanceStatus").asInt());
+        assertEquals(1, members.get(2).required("attendanceStatus").asInt());
+        assertFalse(request(GET, path, other, null, 0).required("members").get(1).hasNonNull("attendanceStatus"));
+        now = start.plus(Duration.ofMinutes(30));
+        request(PUT, url, host, absent, 42201);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            var archived = request(GET, path, host, null, 0).required("members");
+            assertEquals(1, archived.get(0).required("attendanceStatus").asInt());
+            assertEquals(2, archived.get(1).required("attendanceStatus").asInt());
+        });
+        assertEquals(70, request(GET, "/api/user/profile", guest, null, 0).required("creditScore").asInt());
+        var notices = request(GET, "/api/notifications", guest, null, 0);
+        assertEquals(1, notices.required("records").findValuesAsText("type").stream().filter("ATTENDANCE_PENALTY"::equals).count());
+        assertEquals(List.of(-10), jdbc.queryForList("SELECT change_val FROM credit_log WHERE user_id=? AND reason_type='NO_SHOW' AND balance_after=70 AND ref_gathering_id=?", Integer.class, id, view.required("id").asLong()));
+    }
 
     @Test
     void creditAndFreezeApplyEvenWithForce() {

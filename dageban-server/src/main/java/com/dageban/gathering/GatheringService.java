@@ -1,6 +1,8 @@
 package com.dageban.gathering;
 
 import com.dageban.auth.UserMapper.Account;
+import com.dageban.credit.CreditService;
+import com.dageban.gathering.GatheringController.AttendanceItem;
 import com.dageban.common.BusinessException;
 import com.dageban.common.Page;
 import org.springframework.stereotype.Service;
@@ -14,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import static com.dageban.common.ErrorCode.*;
@@ -28,8 +31,11 @@ public class GatheringService {
     private final com.dageban.verify.Notifications notices;
     private final ApplicationEventPublisher events;
 
-    GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords,
+    private final CreditService credit;
+
+    GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords, CreditService credit,
                      com.dageban.verify.Notifications notices, ApplicationEventPublisher events) {
+        this.credit = credit;
         this.notices = notices;
         this.events = events;
         this.mapper = mapper;
@@ -82,9 +88,9 @@ public class GatheringService {
     @Transactional
     public GatheringView join(Account account, long id, boolean force) {
         if (account.role() != 0) throw new BusinessException(FORBIDDEN);
-        // 先锁用户再读取参与数，防止同一用户并发报名不同组局时突破上限。
-        var user = mapper.lockPublisher(account.id());
+        // 与点名保持组局 → 用户锁序，仍在统计参与数前串行锁定用户。
         GatheringView gathering = mapper.lockGathering(id);
+        var user = mapper.lockPublisher(account.id());
         if (gathering == null) throw new BusinessException(NOT_FOUND);
         if (gathering.schoolScope == 1 && !gathering.initiatorSchool.equals(account.schoolCode())) throw new BusinessException(FORBIDDEN);
         LocalDateTime now = LocalDateTime.now(clock);
@@ -140,6 +146,33 @@ public class GatheringService {
         return detail(account, id);
     }
 
+    @Transactional
+    public GatheringView attendance(Account account, long id, List<AttendanceItem> items) {
+        var gathering = mapper.lockGathering(id);
+        if (gathering == null) throw new BusinessException(NOT_FOUND);
+        if (gathering.initiatorId != account.id()) throw new BusinessException(FORBIDDEN);
+        var marks = new TreeMap<Long, Integer>();
+        for (var item : items) {
+            if (marks.put(item.userId(), item.attendanceStatus()) != null) throw new BusinessException(VALIDATION);
+        }
+        var now = LocalDateTime.now(clock);
+        var start = gathering.startTime;
+        if (now.isBefore(start) || !now.isBefore(start.plusMinutes(gathering.attendanceWindowMinutes))
+                || (marks.containsValue(2) && now.isBefore(start.plusMinutes(15)))) {
+            throw new BusinessException(TIME_WINDOW);
+        }
+        if (gathering.status != 3 || !now.isBefore(gathering.endTime)) throw new BusinessException(INVALID_STATE);
+        if (!mapper.activeMembers(id).containsAll(marks.keySet())) throw new BusinessException(FORBIDDEN);
+        for (var mark : marks.entrySet()) {
+            if (mapper.markAttendance(id, mark.getKey(), mark.getValue(), now) != 1) throw new BusinessException(INVALID_STATE);
+        }
+        // 整批点名成功后才按用户编号递增扣分。
+        marks.forEach((userId, status) -> {
+            if (status == 2) credit.penalizeNoShow(userId, id, now);
+        });
+        return detail(account, id);
+    }
+
     private void notifyMembers(long id, String title, boolean full) {
         String text = full ? "组局已满员" : "组局已取消";
         var members = mapper.activeMembers(id);
@@ -190,6 +223,10 @@ public class GatheringService {
         } else if (status == 4) {
             if (mapper.makeRoomReadOnly(id, now) > 0) roomChanged(id, "聊天室已转为只读");
         }
+        // 短局可能先结束再到点名截止时间，补扫时也要归档。
+        if ((status == 3 || status == 4) && !now.isBefore(gathering.startTime.plusMinutes(gathering.attendanceWindowMinutes))) {
+            mapper.archiveAttendance(id, now);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -199,7 +236,7 @@ public class GatheringService {
         if (view.schoolScope == 1 && !view.initiatorSchool.equals(account.schoolCode())) {
             throw new BusinessException(FORBIDDEN);
         }
-        view.members = mapper.members(List.of(id));
+        view.members = mapper.members(List.of(id), account.id());
         return view;
     }
 
@@ -244,7 +281,7 @@ public class GatheringService {
     private Page<GatheringView> list(Filter filter, int page, int size) {
         var records = mapper.page(filter, Page.offset(page, size), size);
         if (!records.isEmpty()) {
-            var members = mapper.members(records.stream().map(g -> g.id).toList()).stream()
+            var members = mapper.members(records.stream().map(g -> g.id).toList(), filter.mineId()).stream()
                     .collect(Collectors.groupingBy(GatheringView.Member::gatheringId));
             for (var view : records) view.members = members.getOrDefault(view.id, List.of());
         }

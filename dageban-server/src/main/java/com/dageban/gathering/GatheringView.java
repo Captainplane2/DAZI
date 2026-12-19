@@ -18,5 +18,5 @@ class GatheringView {
     public int getRemainingPeople() { return maxPeople - currentPeople; }
 
     record Member(long gatheringId, long userId, int role, String nickname, String avatar,
-                  String schoolCode, int verifyLevel, int gender) {}
+                  String schoolCode, int verifyLevel, int gender, Integer attendanceStatus, LocalDateTime attendanceAt) {}
 }

@@ -4,9 +4,11 @@ import com.dageban.auth.UserMapper.Account;
 import com.dageban.common.ApiResponse;
 import com.dageban.common.Page;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/gatherings")
@@ -67,5 +69,13 @@ class GatheringController {
         return ApiResponse.success(service.cancel(account, id));
     }
 
+    @PutMapping("/{id}/attendance")
+    ApiResponse<GatheringView> attendance(@RequestAttribute Account account, @PathVariable long id,
+                                         @Valid @RequestBody AttendanceRequest request) {
+        return ApiResponse.success(service.attendance(account, id, request.items()));
+    }
+
+    record AttendanceRequest(@NotEmpty @Size(max = 8) List<@NotNull @Valid AttendanceItem> items) {}
+    record AttendanceItem(@Positive long userId, @Min(1) @Max(2) int attendanceStatus) {}
     record JoinRequest(boolean force) {}
 }

@@ -7,5 +7,5 @@ import java.time.Clock;
 @Configuration
 public class ClockConfiguration {
     @Bean
-    public Clock clock() { return Clock.systemDefaultZone(); }
+    public Clock clock() { return Clock.system(java.time.ZoneId.of("Asia/Shanghai")); }
 }

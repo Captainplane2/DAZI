@@ -49,6 +49,23 @@ interface GatheringMapper {
 
     record Conflict(long id, String title, LocalDateTime startTime, LocalDateTime endTime) {}
 
+    @Update("""
+            UPDATE gathering_member m JOIN gathering g ON g.id = m.gathering_id
+            SET m.attendance_status = #{status}, m.attendance_at = #{now}
+            WHERE g.id = #{id} AND g.status = 3 AND m.user_id = #{userId} AND m.status = 1 AND m.attendance_status = 0
+              AND g.start_time <= #{now} AND #{now} < DATE_ADD(g.start_time, INTERVAL g.attendance_window_minutes MINUTE)
+              AND (#{status} = 1 OR #{now} >= DATE_ADD(g.start_time, INTERVAL 15 MINUTE))
+            """)
+    int markAttendance(long id, long userId, int status, LocalDateTime now);
+
+    @Update("""
+            UPDATE gathering_member m JOIN gathering g ON g.id = m.gathering_id
+            SET m.attendance_status = 1, m.attendance_at = #{now}
+            WHERE g.id = #{id} AND g.status IN (3, 4) AND m.status = 1 AND m.attendance_status = 0
+              AND DATE_ADD(g.start_time, INTERVAL g.attendance_window_minutes MINUTE) <= #{now}
+            """)
+    int archiveAttendance(long id, LocalDateTime now);
+
     @Select("SELECT * FROM gathering WHERE id = #{id} FOR UPDATE")
     GatheringView lockGathering(long id);
 
@@ -120,6 +137,10 @@ interface GatheringMapper {
             UNION
             SELECT id FROM gathering WHERE status = 3 AND end_time <= #{now}
             UNION
+            SELECT g.id FROM gathering g WHERE g.status IN (3, 4)
+              AND DATE_ADD(g.start_time, INTERVAL g.attendance_window_minutes MINUTE) <= #{now}
+              AND EXISTS (SELECT 1 FROM gathering_member m WHERE m.gathering_id = g.id AND m.status = 1 AND m.attendance_status = 0)
+            UNION
             SELECT gathering_id AS id FROM chat_room WHERE status = 2 AND readonly_at <= #{now}
             ORDER BY id
             """)
@@ -179,12 +200,14 @@ interface GatheringMapper {
 
     @Select("""
             <script>
-            SELECT m.gathering_id, m.user_id, m.role, u.nickname, u.avatar, u.school_code, u.verify_level, u.gender
-            FROM gathering_member m JOIN `user` u ON u.id = m.user_id
+            SELECT m.gathering_id, m.user_id, m.role, u.nickname, u.avatar, u.school_code, u.verify_level, u.gender,
+                   IF(g.initiator_id = #{viewer} OR m.user_id = #{viewer}, m.attendance_status, NULL) AS attendance_status,
+                   IF(g.initiator_id = #{viewer} OR m.user_id = #{viewer}, m.attendance_at, NULL) AS attendance_at
+            FROM gathering_member m JOIN `user` u ON u.id = m.user_id JOIN gathering g ON g.id = m.gathering_id
             WHERE m.status = 1 AND m.gathering_id IN
             <foreach collection="list" item="id" open="(" separator="," close=")">#{id}</foreach>
             ORDER BY m.role, m.id
             </script>
             """)
-    List<GatheringView.Member> members(List<Long> ids);
+    List<GatheringView.Member> members(@Param("list") List<Long> ids, @Param("viewer") Long viewer);
 }
