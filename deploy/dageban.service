@@ -1,15 +1,19 @@
 [Unit]
-Description=DAZI backend service
-After=network.target
+Description=搭个伴后端
+After=network.target mysql.service redis-server.service
 
 [Service]
 Type=simple
 User=dageban
-WorkingDirectory=/opt/dageban
+WorkingDirectory=/opt/dageban/current
 EnvironmentFile=/etc/dageban/.env
-ExecStart=/usr/bin/java -Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -jar /opt/dageban/dageban.jar
+ExecStart=/usr/bin/java -Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k -jar dageban.jar
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/www/wwwroot/dageban/var/uploads
 
 [Install]
 WantedBy=multi-user.target

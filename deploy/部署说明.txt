@@ -1,11 +1,24 @@
-搭个伴后端部署说明
+搭个伴｜Ubuntu 22 宝塔单机（不使用 Docker）
 
-数据库：在宝塔 MySQL 5.7.43 导入 dageban.sql，脚本会幂等创建 dageban 数据库与 13 张业务表；重复导入不会清空已有数据。
+首次安装（管理员操作）
+1. 使用 OpenJDK 17、MySQL 5.7.43、宝塔 Nginx 1.28。swapon --show 核对 2GB Swap，不足时在宝塔补足并确认重启后生效。合并 redis.conf 到专用 Redis，重启核对回环监听、64MB 和 noeviction，监控内存和写入错误。仅开放必要的 80/443 与受控管理入口。准备 bash、flock、Python 3、gettext-base、curl、gzip、tar、MySQL 同版本客户端（支持 --no-tablespaces）、apksigner 和 CA 根证书。
+2. 创建无登录系统用户 dageban。root 创建 /opt/dageban/releases（755）、/etc/dageban 和 /var/backups/dageban（700）。/www/wwwroot/dageban/var/uploads 归 dageban 写，使用默认 ACL 允许宝塔 www 读取及遍历，禁止执行脚本。检查所有父目录权限。发布、密钥、备份与上传相互分离。
+3. 仅空实例初始化：mysql --defaults-file=/受限路径/init.cnf --default-character-set=utf8mb4 < dageban.sql 。先确认目标实例，核对 13 表、InnoDB 和 utf8mb4_unicode_ci；已有库先备份，幂等建表不做迁移。应用账号只给 dageban 的增删改查；备份账号只给 SELECT。禁止发布时导入 demo.sql。
+4. 对照 .env.example 分段填写 /etc/dageban/.env、site.env、backup.cnf（均 root:root 600、LF，后两者不传应用）。确认备份与应用同一实例。JWT_SECRET、VERIFY_AES_KEY、VERIFY_HASH_SALT 分别独立随机生成，建议各 32 个随机 ASCII 字符并离线保管，切勿随发布更换。首次启动设置 ADMIN_EMAIL、ADMIN_PASSWORD，确认管理员创建后同时清空。SMTP 授权码仅填 SMTP_PASSWORD；SSL 465 保留 SPRING_APPLICATION_JSON 覆盖原 STARTTLS，实发验收。WS_ALLOWED_ORIGINS 仅列真实站点与经确认的客户端源。
+5. SITE_DOMAIN 只填已解析域名，证书及私钥装入 /etc/dageban/tls/fullchain.pem、privkey.pem（私钥 600）。确认宝塔主配置包含 /www/server/panel/vhost/nginx/*.conf 且无重复站点；dageban.conf 专供脚本管理。AMAP_SECURITY_JS_CODE 仅代理使用，前端另配受域名限制的 JS Key。site.env 每行 NAME=value 不加引号。不要输出 nginx -T 或启用含查询串的日志。APK_CERT_SHA256 从正式签名证书独立取得，64 位十六进制无冒号，不上传签名私钥。
+6. 安装 dageban.service 到 /etc/systemd/system，systemctl daemon-reload 后 systemctl enable dageban，首次启动由发布触发。固定 JVM：-Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k。不要并行启用宝塔 Java 管理进程。
 
-应用：在本地使用 Java 17 和 Maven 执行 mvn test、mvn package，上传生成的 JAR 并命名为 /opt/dageban/dageban.jar。服务器不执行 Maven 构建。将 .env.example 复制到 /etc/dageban/.env 并填写部署环境凭据，设置仅服务账号可读权限；凭据不得提交版本库。
+发布和回退
+只在开发机构建，服务器禁止 Maven/npm 构建。检查 JAR 无测试类和密钥、dist 无隐藏文件或安全码、APK 包名版本及正式签名。制品目录包含 dageban.jar、dist/、dageban.apk。在该目录本地执行：
+  find dageban.jar dageban.apk dist -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  sha256sum SHA256SUMS
+独立可信渠道传递末行摘要。脚本、模板与制品存放在 root 独占目录，脚本使用 Linux LF。维护窗暂停写入、禁止 DDL，核对空间及当前版本（旧布局先人工迁入 releases 并建立 current 软链）。从部署材料目录运行：
+  bash deploy.sh /绝对路径/制品 清单摘要
+脚本校验清单与签名，保存数据库、旧版本和旧站点配置，切换 current 并重启，检查 TLS 反代 /api/health。失败自动回退站点和制品，不回写数据库。首次失败无旧版则停止服务。断电或回退异常时，人工核对 current，必要时解压 release.tar.gz 到新目录并切回软链，恢复 site.conf，nginx -t 后重载并重启服务；单元、环境、证书变更需单独留档和回退。检查 systemctl、/actuator/health（仅本机）、HTTPS、SPA、上传、两路 WSS、高德和 APK 下载摘要，确认后恢复流量。
 
-服务：systemd 安装 dageban.service 后启用。宝塔 Java 项目可采用同一 JAR 和 JVM 参数：-Xms128m -Xmx256m -XX:MaxMetaspaceSize=128m -Xss256k。
+备份与恢复
+定期 bash backup.sh dump，记录输出目录；确认 SHA256SUMS 存在并校验，通过受控加密渠道异机保留，另备上传目录和密钥。仅覆盖当前 13 张 InnoDB 表，不含触发器、用户、Redis。禁止将不可信 SQL 用于恢复。仅在无生产网络权限的独立演练实例上，用仅可建写演练库的专用账号（独立 600 文件）：
+  MYSQL_CNF=/绝对路径/restore.cnf bash backup.sh verify /绝对路径/备份目录
+检查新建 dageban_restore_* 库及行数、关键记录和附件一致性，记录后销毁演练实例。灾难恢复先停写、保全现场，负责人核准后切换到已核对的新库并同步上传和对应密钥，不直接覆盖原库。
 
-Redis：宿主机直接安装 Redis，使用 redis.conf 的 64MB 上限；不使用 Docker。Ubuntu 22 可由管理员按需配置 2GB Swap。
-
-Nginx：在宝塔站点配置中合并 nginx-site.conf 的 API 与 WebSocket 反代段，替换站点域名和 HTTPS 证书配置。前端静态资源由前端部署流程提供。
+可选演示：仅隔离空实例先导入 dageban.sql。用独立随机演示密码生成 BCrypt（成本 10～12），在同一非交互 mysql 批处理连接中通过受限标准输入先 SET @demo_hash='运行时散列'; 再输入 demo.sql，指定库 dageban，不使用 --force。不要记录密码或散列。三校各 Lv1/Lv2，保留邮箱如 hnu2@demo.invalid；任一冲突跳过整批，不重置历史。管理员仍走环境引导。
