@@ -29,6 +29,7 @@ export const routes = [
       { path: 'verifies', name: 'admin-verifies', component: () => import('@/views/admin/VerifiesView.vue'), meta: { title: '学籍审核台', menu: true, icon: '✔' } },
       { path: 'reports', name: 'admin-reports', component: () => import('@/views/admin/ReportsView.vue'), meta: { title: '举报工单', menu: true, icon: '⚑' } },
       { path: 'users', name: 'admin-users', component: () => import('@/views/admin/UsersView.vue'), meta: { title: '用户管理', menu: true, icon: '☺' } },
+      { path: 'posts', name: 'admin-posts', component: () => import('@/views/admin/PostsView.vue'), meta: { title: '动态治理', menu: true, icon: '▤' } },
       { path: 'sensitive-words', name: 'admin-sensitive-words', component: () => import('@/views/admin/SensitiveWordsView.vue'), meta: { title: '敏感词库', menu: true, icon: '⊘' } },
       { path: ':pathMatch(.*)*', name: 'admin-not-found', component: () => import('@/views/admin/AdminPlaceholder.vue'), meta: { title: '页面不存在', notFound: true } }
     ]
@@ -39,7 +40,10 @@ export const routes = [
     meta: { layout: 'mobile' },
     children: [
       { path: '', name: 'home', component: () => import('@/views/mobile/HomeView.vue'), meta: { title: '组局广场', tab: 'home' } },
-      { path: 'posts', name: 'posts', component: () => import('@/views/mobile/PlaceholderView.vue'), meta: { title: '社区动态', tab: 'posts', issue: '#12' } },
+      { path: 'posts', name: 'posts', component: () => import('@/views/mobile/PostsView.vue'), meta: { title: '社区动态', tab: 'posts', requiresAuth: true } },
+      { path: 'posts/new', name: 'post-publish', component: () => import('@/views/mobile/PostPublishView.vue'), meta: { title: '发布动态', requiresAuth: true } },
+      { path: 'posts/:id(\\d+)', name: 'post-detail', component: () => import('@/views/mobile/PostDetailView.vue'), meta: { title: '动态详情', requiresAuth: true } },
+      { path: 'friends', name: 'friends', component: () => import('@/views/mobile/FriendsView.vue'), meta: { title: '搭子好友', requiresAuth: true } },
       { path: 'messages', name: 'messages', component: () => import('@/views/mobile/NotificationsView.vue'), meta: { title: '消息', tab: 'messages', requiresAuth: true } },
       { path: 'me', name: 'me', component: () => import('@/views/mobile/MeView.vue'), meta: { title: '我的', tab: 'me', requiresAuth: true } },
       { path: 'me/edit', name: 'profile-edit', component: () => import('@/views/mobile/ProfileEditView.vue'), meta: { title: '编辑资料', requiresAuth: true } },

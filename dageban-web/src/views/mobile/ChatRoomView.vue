@@ -157,6 +157,13 @@ function connectSocket() {
         lockedReason.value = frame.reason || 'FULL'
         wsClient?.stop()
         showToast(lockMessageFor(lockedReason.value))
+      } else if (frame.type === 'KICKED') {
+        wsClient?.stop()
+        if (auth.isLoggedIn) {
+          auth.clear()
+          showToast('当前账号已被管理员封禁，已强制退出登录')
+          router.replace({ name: 'login' }).catch(() => {})
+        }
       } else if (frame.type === 'ERROR') {
         if (frame.code === ErrorCode.FORBIDDEN && String(frame.message || '').includes('只读')) {
           readonlyNotice.value = frame.message

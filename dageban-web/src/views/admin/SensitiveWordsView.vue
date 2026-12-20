@@ -64,7 +64,7 @@ onMounted(() => load(1))
 <template>
   <div class="words-panel">
     <h3 class="panel-title">敏感词库管理（共 {{ total }} 条）</h3>
-    <p class="panel-desc">增删敏感词后服务端内存 DFA 树即时热刷新，发局标题/说明命中将返回 40002 拦截。</p>
+    <p class="panel-desc">增删敏感词后服务端内存 DFA 树即时热刷新，发局、聊天、评价、举报与社区动态命中均将返回 40002 拦截。</p>
 
     <form class="add-row" @submit.prevent="onAdd">
       <input v-model="input" class="word-input" maxlength="50" placeholder="输入新增敏感词" data-testid="word-input" />

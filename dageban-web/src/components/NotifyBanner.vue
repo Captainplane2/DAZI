@@ -6,8 +6,16 @@ const router = useRouter()
 const notifications = useNotificationStore()
 
 function openNotice() {
+  const item = notifications.banner
   notifications.dismissBanner()
-  router.push({ name: 'messages' })
+  if (item?.type === 'FRIEND_REQUEST') {
+    router.push({ name: 'friends', query: { tab: 'pending' } })
+  } else if (item?.type === 'FRIEND_INVITE' && item.refId) {
+    router.push({ name: 'gathering-detail', params: { id: item.refId } })
+  } else {
+    // POST_REMOVED 及其他通知一律进消息中心展示，不跳已下架动态详情
+    router.push({ name: 'messages' })
+  }
 }
 </script>
 

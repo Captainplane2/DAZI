@@ -1,12 +1,20 @@
 <script setup>
-import { ref } from 'vue'
-import { getUserCard, updateUserStatus } from '@/api/user'
-import { schoolName } from '@/constants/schools'
+import { onMounted, ref } from 'vue'
+import { getUserCard, listAdminUsers, updateUserStatus } from '@/api/user'
+import { SCHOOLS, schoolName } from '@/constants/schools'
 
 const userId = ref('')
 const card = ref(null)
 const message = ref(null)
 const busy = ref(false)
+
+const schoolFilter = ref('')
+const statusFilter = ref('')
+const records = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = 20
+const loadingList = ref(false)
 
 function validId() {
   const id = userId.value.trim()
@@ -15,6 +23,28 @@ function validId() {
     return null
   }
   return id
+}
+
+async function loadUsers(targetPage = 1) {
+  loadingList.value = true
+  page.value = targetPage
+  try {
+    const res = await listAdminUsers(
+      {
+        schoolCode: schoolFilter.value || undefined,
+        status: statusFilter.value ? Number(statusFilter.value) : undefined,
+        page: page.value,
+        size
+      },
+      { silent: true }
+    )
+    records.value = res?.records || []
+    total.value = res?.total || 0
+  } catch (e) {
+    message.value = { type: 'error', text: `用户列表加载失败：${e.message}（code=${e.code}）` }
+  } finally {
+    loadingList.value = false
+  }
 }
 
 async function run(task) {
@@ -38,21 +68,30 @@ function lookup() {
   })
 }
 
-function changeStatus(status) {
-  const id = validId()
+function changeStatus(status, explicitId = null) {
+  const id = explicitId != null ? String(explicitId) : validId()
   if (!id) return
   run(async () => {
     await updateUserStatus(id, status, { silent: true })
-    message.value = { type: 'ok', text: status === 2 ? `用户 ${id} 已封禁，其下一次请求将被拒绝（40301）` : `用户 ${id} 已解封` }
+    message.value = {
+      type: 'ok',
+      text:
+        status === 2
+          ? `用户 ${id} 已封禁，缓存已同步且在线通知/聊天通道均已踢出（后续请求返回 40301）`
+          : `用户 ${id} 已解封并恢复正常访问`
+    }
+    await loadUsers(page.value)
   })
 }
+
+onMounted(() => loadUsers(1))
 </script>
 
 <template>
   <div class="users">
     <div class="panel">
-      <h3 class="panel-title">账号封禁 / 解封</h3>
-      <p class="panel-desc">按用户 ID 操作：封禁立即写透缓存，该学生下一次任意请求返回 40301 并被强制退出。仅可操作学生账号。</p>
+      <h3 class="panel-title">按 ID 快捷封禁 / 解封</h3>
+      <p class="panel-desc">封禁立即写透 Redis 缓存并断开该用户通知与聊天双通道 WebSocket，后续受保护请求即时返回 40301。仅可操作学生账号。</p>
       <div class="toolbar">
         <input v-model="userId" class="id-input" placeholder="用户 ID" data-testid="user-id" @keyup.enter="lookup" />
         <button type="button" class="btn" :disabled="busy" @click="lookup">查询名片</button>
@@ -67,7 +106,85 @@ function changeStatus(status) {
       </div>
       <p v-if="message" class="result" :class="`is-${message.type}`" data-testid="admin-result">{{ message.text }}</p>
     </div>
-    <div class="panel panel-muted">用户检索列表（<code>GET /api/admin/users</code>）将在 #13 切片实现。</div>
+
+    <div class="panel">
+      <div class="list-head">
+        <div>
+          <h3 class="panel-title">学生账号列表（共 {{ total }} 人）</h3>
+          <p class="panel-desc">支持按高校与状态筛选，按用户 ID 倒序展示。</p>
+        </div>
+        <div class="filters">
+          <select v-model="schoolFilter" class="select" data-testid="filter-school" @change="loadUsers(1)">
+            <option value="">全部高校</option>
+            <option v-for="s in SCHOOLS" :key="s.code" :value="s.code">{{ s.name }}</option>
+          </select>
+          <select v-model="statusFilter" class="select" data-testid="filter-status" @change="loadUsers(1)">
+            <option value="">全部状态</option>
+            <option value="1">正常</option>
+            <option value="2">已封禁</option>
+          </select>
+          <button type="button" class="btn" :disabled="loadingList" @click="loadUsers(page)">刷新</button>
+        </div>
+      </div>
+
+      <div v-if="loadingList && records.length === 0" class="empty">加载学生列表中…</div>
+      <div v-else-if="records.length === 0" class="empty">当前筛选下暂无学生账号</div>
+      <table v-else class="table" data-testid="admin-users-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>昵称</th>
+            <th>高校</th>
+            <th>认证等级</th>
+            <th>信用分</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in records" :key="row.id" :data-user-row="row.id">
+            <td>#{{ row.id }}</td>
+            <td><strong>{{ row.nickname }}</strong></td>
+            <td>{{ schoolName(row.schoolCode) }}</td>
+            <td>Lv{{ row.verifyLevel }}</td>
+            <td :class="{ 'is-low-credit': row.creditScore < 60 }">{{ row.creditScore }}</td>
+            <td>
+              <span class="badge" :class="row.status === 2 ? 'badge-danger' : 'badge-ok'">
+                {{ row.status === 2 ? '已封禁' : '正常' }}
+              </span>
+            </td>
+            <td>
+              <button
+                v-if="row.status === 1"
+                type="button"
+                class="btn btn-danger"
+                :disabled="busy"
+                :data-ban-row="row.id"
+                @click="changeStatus(2, row.id)"
+              >
+                封禁
+              </button>
+              <button
+                v-else
+                type="button"
+                class="btn btn-ok"
+                :disabled="busy"
+                :data-unban-row="row.id"
+                @click="changeStatus(1, row.id)"
+              >
+                解封
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div v-if="total > size" class="pager">
+        <button type="button" class="btn" :disabled="page <= 1 || loadingList" @click="loadUsers(page - 1)">上一页</button>
+        <span>第 {{ page }} / {{ Math.ceil(total / size) }} 页</span>
+        <button type="button" class="btn" :disabled="page * size >= total || loadingList" @click="loadUsers(page + 1)">下一页</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -85,11 +202,6 @@ function changeStatus(status) {
   box-shadow: 0 2px 10px rgba(31, 31, 36, 0.04);
 }
 
-.panel-muted {
-  color: #969799;
-  font-size: 13px;
-}
-
 .panel-title {
   margin: 0 0 6px;
   font-size: 15px;
@@ -102,23 +214,37 @@ function changeStatus(status) {
   color: #969799;
 }
 
-.toolbar {
+.toolbar,
+.filters {
   display: flex;
   gap: 10px;
+  align-items: center;
 }
 
-.id-input {
-  width: 200px;
+.list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.id-input,
+.select {
   height: 34px;
   padding: 0 10px;
   border: 1px solid #dcdee0;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: 13px;
+  background: #fff;
+}
+
+.id-input {
+  width: 200px;
 }
 
 .btn {
   height: 34px;
-  padding: 0 16px;
+  padding: 0 14px;
   border: 1px solid #dcdee0;
   border-radius: 6px;
   background: #fff;
@@ -157,10 +283,66 @@ function changeStatus(status) {
 }
 
 .result.is-ok {
-  color: #07c160;
+  color: #078344;
 }
 
 .result.is-error {
-  color: #ee0a24;
+  color: #cf1322;
+}
+
+.empty {
+  padding: 28px 0;
+  text-align: center;
+  color: #969799;
+  font-size: 13px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th,
+.table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f2f3f5;
+  text-align: left;
+}
+
+.table th {
+  color: #969799;
+  font-weight: 500;
+}
+
+.is-low-credit {
+  color: #cf1322;
+  font-weight: 600;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.badge-ok {
+  background: #e8fff1;
+  color: #078344;
+}
+
+.badge-danger {
+  background: #fff1f0;
+  color: #cf1322;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 13px;
 }
 </style>

@@ -29,6 +29,8 @@ import VerifyBadge from '@/components/VerifyBadge.vue'
 import AppGuideBanner from '@/components/AppGuideBanner.vue'
 import ReviewModal from '@/components/ReviewModal.vue'
 import ReportModal from '@/components/ReportModal.vue'
+import FriendInviteModal from '@/components/FriendInviteModal.vue'
+import { applyFriend } from '@/api/friend'
 import { attendanceStatusMeta, isInReviewWindow } from '@/constants/credit'
 
 const route = useRoute()
@@ -41,10 +43,12 @@ const state = ref('loading')
 const errorText = ref('')
 const acting = ref(false)
 const reviewedIds = ref(new Set())
+const appliedFriendIds = ref(new Set())
 const reviewModalShow = ref(false)
 const reviewTarget = ref(null)
 const reportModalShow = ref(false)
 const reportConfig = ref({ targetType: 2, targetId: null, targetLabel: '', appealHint: false })
+const inviteModalShow = ref(false)
 
 const statusMeta = computed(() => (gathering.value ? gatheringStatusMeta(gathering.value.status) : null))
 const remainingPeople = computed(() => {
@@ -63,6 +67,15 @@ const initiatorMember = computed(() =>
 )
 const canReviewPeers = computed(() => Boolean(isJoined.value && isInReviewWindow(gathering.value)))
 const canReportMembers = computed(() => Boolean(isJoined.value && gathering.value && [3, 4].includes(gathering.value.status)))
+const canApplyFriend = computed(() => Boolean(isJoined.value && !auth.isAdmin && gathering.value?.status === 4))
+const canInviteFriends = computed(() => {
+  if (!isInitiator.value || !gathering.value || auth.isAdmin) return false
+  return (
+    gathering.value.status === 1 &&
+    remainingPeople.value > 0 &&
+    new Date(gathering.value.startTime).getTime() > Date.now()
+  )
+})
 const canEnterChat = computed(() => {
   if (previewMode.value || !gathering.value || auth.isAdmin) return false
   if (isJoined.value) return true
@@ -239,6 +252,26 @@ function openReportFor(member, { appealHint = false } = {}) {
   reportModalShow.value = true
 }
 
+async function onApplyFriend(member) {
+  if (!gathering.value) return
+  try {
+    await applyFriend({ friendId: member.userId, sourceGatheringId: gathering.value.id }, { silent: true })
+    appliedFriendIds.value = new Set([...appliedFriendIds.value, member.userId])
+    showSuccessToast(`已向 ${member.nickname} 发送好友申请`)
+  } catch (err) {
+    if (err.code === ErrorCode.LEVEL_REQUIRED) {
+      showConfirmDialog({ title: '需要 Lv2 学籍核验', message: '主动发起搭子好友申请需先完成 Lv2 学籍核验，是否前往核验？' })
+        .then(() => router.push({ name: 'verify' }))
+        .catch(() => {})
+    } else if (err.code === ErrorCode.DUPLICATE) {
+      appliedFriendIds.value = new Set([...appliedFriendIds.value, member.userId])
+      showToast('你们已是好友或已有待处理的好友申请')
+    } else if (err.code !== ErrorCode.UNAUTHORIZED && err.code !== ErrorCode.BANNED) {
+      showToast(err.message || '好友申请发送失败')
+    }
+  }
+}
+
 watch(
   () => [route.params.id, auth.isLoggedIn],
   ([id]) => id && load(id),
@@ -369,7 +402,17 @@ watch(
             </div>
             <div class="member-right">
               <VerifyBadge :verify-level="m.verifyLevel" :school-code="m.schoolCode" :gender="m.gender" />
-              <div v-if="m.userId !== auth.profile?.id && (canReviewPeers || canReportMembers)" class="member-ops" @click.stop>
+              <div v-if="m.userId !== auth.profile?.id && (canReviewPeers || canReportMembers || canApplyFriend)" class="member-ops" @click.stop>
+                <button
+                  v-if="canApplyFriend"
+                  type="button"
+                  class="op-btn is-friend"
+                  :disabled="appliedFriendIds.has(m.userId)"
+                  :data-add-friend="m.userId"
+                  @click="onApplyFriend(m)"
+                >
+                  {{ appliedFriendIds.has(m.userId) ? '已申请' : '加搭子' }}
+                </button>
                 <button
                   v-if="canReviewPeers"
                   type="button"
@@ -410,6 +453,17 @@ watch(
       </section>
 
       <section class="action-bar" data-testid="detail-actions">
+        <van-button
+          v-if="canInviteFriends"
+          round
+          block
+          plain
+          type="success"
+          data-testid="btn-invite-friends"
+          @click="inviteModalShow = true"
+        >
+          一键定向邀约搭子好友
+        </van-button>
         <van-button
           v-if="isInitiator && gathering.status === 3"
           round
@@ -502,6 +556,13 @@ watch(
       :target-label="reportConfig.targetLabel"
       :gathering-id="gathering.id"
       :appeal-hint="reportConfig.appealHint"
+    />
+    <FriendInviteModal
+      v-if="gathering"
+      v-model:show="inviteModalShow"
+      :gathering-id="gathering.id"
+      :joined-user-ids="(gathering.members || []).map((m) => m.userId)"
+      @refresh-gathering="load()"
     />
   </div>
 </template>
@@ -673,6 +734,11 @@ watch(
   background: #fff;
   font-size: 11px;
   cursor: pointer;
+}
+
+.op-btn.is-friend {
+  border-color: #07c160;
+  color: #07c160;
 }
 
 .op-btn.is-review {

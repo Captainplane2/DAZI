@@ -1,19 +1,41 @@
 <script setup>
 import { onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { showSuccessToast } from 'vant'
 import 'vant/es/toast/style'
 import { useNotificationStore } from '@/stores/notifications'
 import { formatDateTime } from '@/constants/gatherings'
 
+const router = useRouter()
 const notifications = useNotificationStore()
 
-async function onMarkOne(item) {
-  if (item.isRead === 1) return
-  try {
-    await notifications.markRead([item.id])
-  } catch {
-    // 全局处理
+function routeForNotice(item) {
+  // POST_REMOVED 仅展示通知，严禁跳转到已下架的动态详情
+  if (item.type === 'POST_REMOVED') return null
+  if (item.type === 'FRIEND_REQUEST') return { name: 'friends', query: { tab: 'pending' } }
+  if (item.type === 'FRIEND_INVITE' && item.refId) {
+    return { name: 'gathering-detail', params: { id: item.refId } }
   }
+  return null
+}
+
+function noticeHint(item) {
+  if (item.type === 'FRIEND_REQUEST') return '查看好友申请 →'
+  if (item.type === 'FRIEND_INVITE' && item.refId) return '查看受邀组局 →'
+  if (item.type === 'POST_REMOVED') return '违规下架提醒'
+  return ''
+}
+
+async function onMarkOne(item) {
+  if (item.isRead === 0) {
+    try {
+      await notifications.markRead([item.id])
+    } catch {
+      // 全局处理
+    }
+  }
+  const target = routeForNotice(item)
+  if (target) router.push(target)
 }
 
 async function onMarkAll() {
@@ -75,6 +97,9 @@ onMounted(() => {
           <span class="notice-time">{{ formatDateTime(item.createdAt) }}</span>
         </div>
         <p class="notice-content">{{ item.content }}</p>
+        <div v-if="noticeHint(item)" class="notice-hint" :class="{ 'is-muted': item.type === 'POST_REMOVED' }" data-testid="notice-hint">
+          {{ noticeHint(item) }}
+        </div>
       </li>
     </ul>
   </div>
@@ -197,5 +222,17 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.5;
   color: #646566;
+}
+
+.notice-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dz-primary);
+}
+
+.notice-hint.is-muted {
+  color: #969799;
+  font-weight: 500;
 }
 </style>

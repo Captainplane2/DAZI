@@ -1,8 +1,7 @@
 <script setup>
 import { useRouter } from 'vue-router'
-import { showConfirmDialog, showToast } from 'vant'
+import { showConfirmDialog } from 'vant'
 import 'vant/es/dialog/style'
-import 'vant/es/toast/style'
 import { useAuthStore } from '@/stores/auth'
 import { schoolName } from '@/constants/schools'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -10,10 +9,6 @@ import VerifyBadge from '@/components/VerifyBadge.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
-
-function comingSoon(issue) {
-  showToast(`该功能将在 ${issue} 切片上线`)
-}
 
 async function onLogout() {
   try {
@@ -58,6 +53,7 @@ async function onLogout() {
 
     <van-cell-group inset class="me-menu">
       <van-cell title="我的组局" icon="friends-o" is-link :to="{ name: 'my-gatherings' }" />
+      <van-cell v-if="!auth.isAdmin" title="搭子好友" icon="contact-o" is-link :to="{ name: 'friends' }" />
       <van-cell title="编辑资料" icon="edit" is-link :to="{ name: 'profile-edit' }" />
       <van-cell title="我的公开名片" icon="idcard" is-link :to="{ name: 'user-card', params: { id: auth.profile.id } }" />
       <van-cell

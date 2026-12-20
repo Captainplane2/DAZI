@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { getAdminReportContext, handleAdminReport, listAdminReports } from '@/api/report'
+import { adminTakeDownPost } from '@/api/post'
 import { REPORT_TARGET_TYPES, reportStatusMeta } from '@/constants/credit'
 import { formatDateTime, formatTimeRange, gatheringStatusMeta } from '@/constants/gatherings'
 import { resolveAssetUrl } from '@/platform/native'
@@ -17,6 +18,7 @@ const selectedId = ref(null)
 const context = ref(null)
 const loadingContext = ref(false)
 const handling = ref(false)
+const takingDown = ref(false)
 
 const decision = reactive({
   status: 1,
@@ -111,6 +113,21 @@ async function onHandle() {
 function switchFilter(val) {
   statusFilter.value = val
   load(1)
+}
+
+async function onTakeDownReportedPost() {
+  const postId = context.value?.report?.targetId
+  if (!postId) return
+  takingDown.value = true
+  feedback.value = null
+  try {
+    await adminTakeDownPost(postId, { silent: true })
+    feedback.value = { type: 'ok', text: `被举报动态 #${postId} 已下架并通知作者（POST_REMOVED），请继续在下方裁决举报工单` }
+  } catch (e) {
+    feedback.value = { type: 'error', text: `动态下架失败：${e.message}（code=${e.code}）` }
+  } finally {
+    takingDown.value = false
+  }
 }
 
 onMounted(() => load(1))
@@ -208,6 +225,18 @@ onMounted(() => load(1))
             <p v-if="context.report.adminRemark" class="ctx-handled">
               已裁决备注：{{ context.report.adminRemark }}（{{ formatDateTime(context.report.handledAt) }}）
             </p>
+            <div v-if="context.report.targetType === 3" class="post-takedown-bar">
+              <button
+                type="button"
+                class="btn btn-danger"
+                :disabled="takingDown"
+                data-testid="takedown-reported-post"
+                @click="onTakeDownReportedPost"
+              >
+                {{ takingDown ? '下架中…' : `直接下架动态 #${context.report.targetId}` }}
+              </button>
+              <span class="ctx-meta">下架动态独立于工单裁决，不自动扣分</span>
+            </div>
           </div>
 
           <div class="ctx-block">
@@ -477,6 +506,18 @@ onMounted(() => load(1))
   margin: 8px 0 0;
   font-size: 12px;
   color: #078344;
+}
+
+.post-takedown-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-danger {
+  border-color: #ee0a24;
+  color: #ee0a24;
 }
 
 .evidence-row {

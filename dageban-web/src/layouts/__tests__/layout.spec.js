@@ -67,7 +67,7 @@ describe('布局路由壳', () => {
     const { wrapper } = await mountAt('/admin', { desktop: true })
     expect(wrapper.find('[data-layout="admin"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mobile-frame"]').exists()).toBe(false)
-    expect(wrapper.findAll('.admin-menu-item')).toHaveLength(5)
+    expect(wrapper.findAll('.admin-menu-item')).toHaveLength(6)
     expect(wrapper.find('.admin-title').text()).toBe('运行概览')
     expect(wrapper.find('[data-testid="health-card"]').text()).toContain('dageban-server')
     wrapper.unmount()
