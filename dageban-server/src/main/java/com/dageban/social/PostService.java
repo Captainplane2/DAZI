@@ -27,7 +27,19 @@ class PostService {
     private final ObjectMapper json;
     private final Clock clock;
 
-    PostService(PostMapper posts, FriendMapper friends, SensitiveWords words, ObjectMapper json, Clock clock) {
+    private final com.dageban.verify.Notifications notices;
+
+    @Transactional
+    public void takeDown(long id) {
+        var state = posts.lock(id);
+        if (state == null) throw new BusinessException(NOT_FOUND);
+        if (state.status() != 1 || posts.takeDown(id) != 1) throw new BusinessException(INVALID_STATE);
+        notices.send(state.authorId(), "POST_REMOVED", "动态已下架", "管理员已下架你的动态", id);
+    }
+
+    PostService(PostMapper posts, FriendMapper friends, SensitiveWords words, ObjectMapper json, Clock clock,
+                com.dageban.verify.Notifications notices) {
+        this.notices = notices;
         this.posts = posts;
         this.friends = friends;
         this.words = words;

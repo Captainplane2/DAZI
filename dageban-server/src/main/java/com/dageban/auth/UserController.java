@@ -52,6 +52,17 @@ class UserController {
                 user.verifyLevel(), user.gender(), reviews.tagCounts(id)));
     }
 
+    @GetMapping("/admin/users")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public ApiResponse<com.dageban.common.Page<UserMapper.Student>> students(
+            @RequestParam(required = false) String schoolCode, @RequestParam(required = false) Integer status,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+        if (status != null && (status < 1 || status > 2)) throw new BusinessException(ErrorCode.VALIDATION);
+        long offset = com.dageban.common.Page.offset(page, size);
+        return ApiResponse.success(new com.dageban.common.Page<>(users.students(schoolCode, status, size, offset),
+                users.studentCount(schoolCode, status), page, size));
+    }
+
     @PutMapping("/admin/users/{id}/status")
     ApiResponse<Void> changeStatus(@PathVariable long id, @Valid @RequestBody Status request) {
         status.change(id, request.status());

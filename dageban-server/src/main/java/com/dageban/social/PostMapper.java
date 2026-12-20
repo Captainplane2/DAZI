@@ -45,4 +45,7 @@ interface PostMapper {
     State lock(long id);
     @Update("UPDATE post SET status=2 WHERE id=#{id} AND author_id=#{author} AND status=1")
     int remove(long id, long author);
+
+    @Update("UPDATE post SET status=3 WHERE id=#{id} AND status=1")
+    int takeDown(long id);
 }

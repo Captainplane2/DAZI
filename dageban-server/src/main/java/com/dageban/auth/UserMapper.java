@@ -10,6 +10,21 @@ public interface UserMapper {
     public record Account(long id, String email, String passwordHash, String nickname, String avatar,
                    int role, String schoolCode, int verifyLevel, int gender, int creditScore, int status) {}
 
+    record Student(long id, String nickname, String avatar, String schoolCode, int verifyLevel, int creditScore, int status) {}
+
+    String STUDENTS = """
+            FROM `user` WHERE role=0
+            <if test='schoolCode != null'> AND school_code=#{schoolCode} </if>
+            <if test='status != null'> AND status=#{status} </if>
+            """;
+
+    @Select("<script>SELECT id,nickname,avatar,school_code,verify_level,credit_score,status " + STUDENTS
+            + " ORDER BY id DESC LIMIT #{size} OFFSET #{offset}</script>")
+    java.util.List<Student> students(String schoolCode, Integer status, int size, long offset);
+
+    @Select("<script>SELECT COUNT(*) " + STUDENTS + "</script>")
+    long studentCount(String schoolCode, Integer status);
+
     String SELECT = """
             SELECT id, email, password_hash, nickname, avatar, role, school_code, verify_level,
                    gender, credit_score, status FROM `user`
