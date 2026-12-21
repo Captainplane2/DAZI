@@ -1,12 +1,23 @@
 /**
  * 高德地图 Web JS API 2.0 懒加载器：
- *  - 加载前写入 window._AMapSecurityConfig.serviceHost = origin + '/_AMapService'
+ *  - 加载前写入 window._AMapSecurityConfig.serviceHost = (VITE_API_BASE || origin) + '/_AMapService'
+ *    保证同域 H5 走当前站点反代，Capacitor Android 本地壳（https://localhost）也能正确指向生产反代域名
  *  - 浏览器侧只持公开的 VITE_AMAP_KEY，绝不接触安全密钥 securityJsCode
  */
 let loaderPromise = null
 
 export function hasAmapKey() {
   return Boolean((import.meta.env.VITE_AMAP_KEY || '').trim())
+}
+
+export function resolveAmapServiceHost({
+  apiBase = import.meta.env.VITE_API_BASE || '',
+  origin = typeof window !== 'undefined' ? window.location.origin : ''
+} = {}) {
+  const base = String(apiBase || origin || '')
+    .trim()
+    .replace(/\/+$/, '')
+  return `${base}/_AMapService`
 }
 
 export function loadAmap({ plugins = ['AMap.PlaceSearch', 'AMap.Geocoder'] } = {}) {
@@ -23,7 +34,7 @@ export function loadAmap({ plugins = ['AMap.PlaceSearch', 'AMap.Geocoder'] } = {
   if (loaderPromise) return loaderPromise
 
   window._AMapSecurityConfig = {
-    serviceHost: `${window.location.origin}/_AMapService`
+    serviceHost: resolveAmapServiceHost()
   }
 
   loaderPromise = new Promise((resolve, reject) => {
