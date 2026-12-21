@@ -18,6 +18,7 @@ import {
 import { isInYueluBounds } from '@/utils/geo'
 import { useAuthStore } from '@/stores/auth'
 import LocationPicker from '@/components/LocationPicker.vue'
+import TagSelector from '@/components/TagSelector.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -40,6 +41,8 @@ const form = reactive({
   schoolScope: 2,
   costType: 1,
   budgetPerPerson: '',
+  presetTags: [],
+  customTags: [],
   location: {
     poiId: '',
     locationName: '',
@@ -86,11 +89,11 @@ async function onSubmit() {
     return
   }
   const locName = (form.location.locationName || '').trim()
-  if (!locName) {
-    showToast('请选择或填写集合地点')
+  if (!locName || form.location.lat == null || form.location.lng == null) {
+    showToast('请先开启定位并在高德地图上选择具体集合地点')
     return
   }
-  if (form.location.lat != null && form.location.lng != null && !isInYueluBounds(form.location.lat, form.location.lng)) {
+  if (!isInYueluBounds(form.location.lat, form.location.lng)) {
     showToast('集合地点须位于岳麓山大学城范围内')
     return
   }
@@ -109,6 +112,8 @@ async function onSubmit() {
     schoolScope: Number(form.schoolScope),
     costType: Number(form.costType),
     budgetPerPerson: form.budgetPerPerson === '' ? null : Number(form.budgetPerPerson),
+    presetTags: [...form.presetTags],
+    customTags: [...form.customTags],
     poiId: form.location.poiId || null,
     locationName: locName,
     address: (form.location.address || '').trim() || null,
@@ -192,7 +197,7 @@ async function onSubmit() {
           <input v-model.number="form.freeCancelMinutes" type="number" min="0" max="1440" />
         </label>
         <label class="num-field">
-          <span>出勤录入时限（15–180分）</span>
+          <span>对称出勤单侧时限（开场前后各 15–180 分）</span>
           <input
             v-model.number="form.attendanceWindowMinutes"
             type="number"
@@ -275,6 +280,13 @@ async function onSubmit() {
         <input v-model="form.budgetPerPerson" type="number" min="0" step="1" placeholder="例如 40" />
       </label>
     </section>
+
+    <TagSelector
+      v-model:preset-tags="form.presetTags"
+      v-model:custom-tags="form.customTags"
+      :preferred-category="form.category"
+      title="活动标签（选填，助你匹配同频搭子）"
+    />
 
     <LocationPicker v-model="form.location" :school-code="auth.profile?.schoolCode || 'HNU'" />
 

@@ -5,7 +5,7 @@ import 'vant/es/toast/style'
 import { createReport } from '@/api/report'
 import { uploadChatImage } from '@/api/chat'
 import { ErrorCode } from '@/api/errorCodes'
-import { REPORT_TARGET_TYPES } from '@/constants/credit'
+import { REPORT_QUICK_REASONS, REPORT_TARGET_TYPES } from '@/constants/credit'
 import { compressImageFile } from '@/utils/imageCompress'
 import { resolveAssetUrl } from '@/platform/native'
 
@@ -60,6 +60,15 @@ async function onPickFile(event) {
   }
 }
 
+function applyQuickReason(tag) {
+  const prefix = `【${tag}】`
+  if (!form.reason.trim()) {
+    form.reason = prefix
+  } else if (!form.reason.includes(prefix)) {
+    form.reason = `${prefix}${form.reason}`.slice(0, 300)
+  }
+}
+
 function removeImg(idx) {
   form.evidenceImgs.splice(idx, 1)
 }
@@ -111,8 +120,24 @@ async function onSubmit() {
 
     <p v-if="targetLabel" class="target-line">对象：{{ targetLabel }}</p>
     <p v-if="appealHint" class="appeal-tip">
-      若你实际已到场但被发起人误标爽约，请在下方说明到场情况；管理员将调阅本局聊天与位置记录，核实成立后恢复到场并退还被扣信用分。
+      若你实际已到场但被发起人误标爽约，请在下方说明到场情况；管理员将调阅本局聊天与位置记录（含已撤回原文），核实成立后恢复到场并退还被扣信誉。
     </p>
+
+    <div class="section">
+      <div class="label">快捷理由（点选自动填入）</div>
+      <div class="quick-reasons" data-testid="report-quick-reasons">
+        <button
+          v-for="tag in REPORT_QUICK_REASONS"
+          :key="tag"
+          type="button"
+          class="quick-chip"
+          :data-report-quick="tag"
+          @click="applyQuickReason(tag)"
+        >
+          {{ tag }}
+        </button>
+      </div>
+    </div>
 
     <div class="section">
       <div class="label">举报 / 申诉理由（必填，1～300 字）</div>
@@ -213,6 +238,28 @@ async function onSubmit() {
   font-size: 13px;
   font-family: inherit;
   resize: vertical;
+}
+
+.quick-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.quick-chip {
+  padding: 4px 10px;
+  border: 1px solid #ebedf0;
+  border-radius: 999px;
+  background: #f7f8fa;
+  font-size: 12px;
+  color: #323233;
+  cursor: pointer;
+}
+
+.quick-chip:hover {
+  border-color: var(--dz-primary);
+  background: #fff4ef;
+  color: var(--dz-primary);
 }
 
 .hidden-file {

@@ -30,7 +30,7 @@ export const ERROR_META = Object.freeze({
   40301: { http: 403, message: '账号已被封禁' },
   40302: { http: 403, message: '请先完成 Lv2 学信网学籍核验' },
   40303: { http: 403, message: '权限不足' },
-  40304: { http: 403, message: '信用分受限或处于冻结期' },
+  40304: { http: 403, message: '信誉受限或处于冻结期' },
   40401: { http: 404, message: '目标资源不存在' },
   40901: { http: 409, message: '与已加入的组局时间重叠' },
   40902: { http: 409, message: '组局已满员、已开始或状态不允许当前操作' },

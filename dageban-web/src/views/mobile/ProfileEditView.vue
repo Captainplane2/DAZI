@@ -5,11 +5,17 @@ import { showSuccessToast } from 'vant'
 import 'vant/es/toast/style'
 import { useAuthStore } from '@/stores/auth'
 import UserAvatar from '@/components/UserAvatar.vue'
+import TagSelector from '@/components/TagSelector.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
 
-const form = reactive({ nickname: auth.profile?.nickname ?? '', avatar: auth.profile?.avatar ?? '' })
+const form = reactive({
+  nickname: auth.profile?.nickname ?? '',
+  avatar: auth.profile?.avatar ?? '',
+  presetTags: [...(auth.profile?.presetTags || [])],
+  customTags: [...(auth.profile?.customTags || [])]
+})
 const saving = ref(false)
 const previewName = computed(() => form.nickname || auth.profile?.nickname || '')
 
@@ -27,7 +33,12 @@ const rules = {
 async function onSubmit() {
   saving.value = true
   try {
-    await auth.saveProfile({ nickname: form.nickname.trim(), avatar: form.avatar.trim() })
+    await auth.saveProfile({
+      nickname: form.nickname.trim(),
+      avatar: form.avatar.trim(),
+      presetTags: [...form.presetTags],
+      customTags: [...form.customTags]
+    })
     showSuccessToast('资料已更新')
     router.replace({ name: 'me' })
   } catch {
@@ -61,10 +72,19 @@ async function onSubmit() {
           type="textarea"
           rows="2"
           autosize
-          placeholder="可选；图片上传将在聊天切片（#7）上线"
+          placeholder="可选；填写 http(s) 或 /uploads/ 开头的站内图片"
           :rules="rules.avatar"
         />
       </van-cell-group>
+
+      <div class="edit-tags">
+        <TagSelector
+          v-model:preset-tags="form.presetTags"
+          v-model:custom-tags="form.customTags"
+          title="我的兴趣与习惯标签"
+        />
+      </div>
+
       <div class="edit-actions">
         <van-button round block type="primary" native-type="submit" :loading="saving">保存</van-button>
       </div>
@@ -83,7 +103,12 @@ async function onSubmit() {
   margin: 0;
 }
 
+.edit-tags {
+  margin-top: 12px;
+}
+
 .edit-actions {
-  margin-top: 24px;
+  margin-top: 20px;
+  padding-bottom: 16px;
 }
 </style>

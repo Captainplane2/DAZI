@@ -91,7 +91,7 @@ onMounted(async () => {
         <p>湖大 · 中南 · 湖师大，随手开一个 2～8 人小局</p>
         <div class="hero-tags">
           <span>三校邮箱认证</span>
-          <span>双向信用护航</span>
+          <span>双向信誉护航</span>
           <span>成局临时群聊</span>
         </div>
       </section>

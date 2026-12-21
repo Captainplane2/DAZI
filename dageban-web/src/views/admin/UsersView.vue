@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { getUserCard, listAdminUsers, updateUserStatus } from '@/api/user'
 import { SCHOOLS, schoolName } from '@/constants/schools'
+import CreditLevelBadge from '@/components/CreditLevelBadge.vue'
 
 const userId = ref('')
 const card = ref(null)
@@ -136,7 +137,8 @@ onMounted(() => loadUsers(1))
             <th>昵称</th>
             <th>高校</th>
             <th>认证等级</th>
-            <th>信用分</th>
+            <th>信誉分 / 等级</th>
+            <th>累计冻结</th>
             <th>状态</th>
             <th>操作</th>
           </tr>
@@ -147,7 +149,11 @@ onMounted(() => loadUsers(1))
             <td><strong>{{ row.nickname }}</strong></td>
             <td>{{ schoolName(row.schoolCode) }}</td>
             <td>Lv{{ row.verifyLevel }}</td>
-            <td :class="{ 'is-low-credit': row.creditScore < 60 }">{{ row.creditScore }}</td>
+            <td>
+              <span :class="{ 'is-low-credit': row.creditScore < 60 }">{{ row.creditScore }}</span>
+              <CreditLevelBadge :level="row.creditLevel" :fallback-score="row.creditScore" compact style="margin-left: 6px" />
+            </td>
+            <td>{{ row.freezeCount ?? 0 }} 次</td>
             <td>
               <span class="badge" :class="row.status === 2 ? 'badge-danger' : 'badge-ok'">
                 {{ row.status === 2 ? '已封禁' : '正常' }}

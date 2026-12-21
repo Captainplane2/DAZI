@@ -26,12 +26,22 @@ import { useAuthStore } from '@/stores/auth'
 import AvatarSlots from '@/components/AvatarSlots.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import VerifyBadge from '@/components/VerifyBadge.vue'
+import CreditLevelBadge from '@/components/CreditLevelBadge.vue'
 import AppGuideBanner from '@/components/AppGuideBanner.vue'
 import ReviewModal from '@/components/ReviewModal.vue'
+import FeedbackModal from '@/components/FeedbackModal.vue'
 import ReportModal from '@/components/ReportModal.vue'
 import FriendInviteModal from '@/components/FriendInviteModal.vue'
 import { applyFriend } from '@/api/friend'
-import { attendanceStatusMeta, isInReviewWindow } from '@/constants/credit'
+import { blockGatheringUser } from '@/api/chat'
+import { getGatheringFeedback } from '@/api/review'
+import {
+  attendanceStatusMeta,
+  computeAttendancePhase,
+  feedbackGradeMeta,
+  isInReviewWindow,
+  reviewRatingMeta
+} from '@/constants/credit'
 
 const route = useRoute()
 const router = useRouter()
@@ -46,6 +56,8 @@ const reviewedIds = ref(new Set())
 const appliedFriendIds = ref(new Set())
 const reviewModalShow = ref(false)
 const reviewTarget = ref(null)
+const feedbackModalShow = ref(false)
+const feedbackPage = ref(null)
 const reportModalShow = ref(false)
 const reportConfig = ref({ targetType: 2, targetId: null, targetLabel: '', appealHint: false })
 const inviteModalShow = ref(false)
@@ -66,6 +78,29 @@ const initiatorMember = computed(() =>
   (gathering.value?.members || []).find((m) => m.role === 1) || null
 )
 const canReviewPeers = computed(() => Boolean(isJoined.value && isInReviewWindow(gathering.value)))
+const canSubmitFeedback = computed(() =>
+  Boolean(
+    isJoined.value &&
+      !isInitiator.value &&
+      myMember.value?.attendanceStatus === 1 &&
+      isInReviewWindow(gathering.value) &&
+      !gathering.value?.feedbackSummary?.mySubmitted
+  )
+)
+const canOpenAttendance = computed(() => {
+  if (!isInitiator.value || !gathering.value) return false
+  if (gathering.value.status === 3) return true
+  const phase = computeAttendancePhase(gathering.value)
+  return phase.phase === 'pre_start' || phase.phase === 'waiting_min'
+})
+const canBlockMembersPreStart = computed(() => {
+  if (!isInitiator.value || !gathering.value) return false
+  return [1, 2].includes(gathering.value.status) && new Date(gathering.value.startTime).getTime() > Date.now()
+})
+const feedbackSummary = computed(() => gathering.value?.feedbackSummary || null)
+const feedbackGrade = computed(() =>
+  feedbackSummary.value ? feedbackGradeMeta(feedbackSummary.value.grade, feedbackSummary.value.gradeLabel) : null
+)
 const canReportMembers = computed(() => Boolean(isJoined.value && gathering.value && [3, 4].includes(gathering.value.status)))
 const canApplyFriend = computed(() => Boolean(isJoined.value && !auth.isAdmin && gathering.value?.status === 4))
 const canInviteFriends = computed(() => {
@@ -97,6 +132,14 @@ async function load(id = route.params.id) {
       ? await getPreviewGathering(id, { silent: true })
       : await getGatheringDetail(id, { silent: true })
     state.value = 'ok'
+    feedbackPage.value = null
+    if (!previewMode.value && gathering.value?.status === 4 && gathering.value?.feedbackSummary?.visible) {
+      try {
+        feedbackPage.value = await getGatheringFeedback(id, { page: 1, size: 20 }, { silent: true })
+      } catch {
+        feedbackPage.value = null
+      }
+    }
   } catch (err) {
     if (err.code === ErrorCode.NOT_FOUND) {
       state.value = 'missing'
@@ -171,8 +214,8 @@ async function onJoin(force = false) {
 async function onQuit() {
   if (!gathering.value) return
   const msg = isPastFreeCancel.value
-    ? '已超过无责退出时限，现在退出将扣除 5 信用分，确认退出吗？'
-    : '当前在无责退出时限内，退出不扣信用分，确认退出吗？'
+    ? '已超过无责退出时限，现在退出将按规则扣减信誉（且 1 小时内主动退局达 3 次会触发 1 小时报名冷却），确认退出吗？'
+    : '当前在无责退出时限内，退出不扣减信誉，确认退出吗？'
   try {
     await showConfirmDialog({ title: '退出组局', message: msg })
   } catch {
@@ -196,10 +239,9 @@ async function onCancel() {
   const others = Math.max(0, (gathering.value.currentPeople || 1) - 1)
   let msg = '确定要取消本次组局吗？'
   if (others === 0) {
-    msg = '当前局内仅有你一人（N=0），取消不扣信用分，确定取消吗？'
+    msg = '当前局内仅有你一人，取消不扣减信誉，确定取消吗？'
   } else if (isPastFreeCancel.value) {
-    const penalty = Math.min(20, 5 + 3 * others)
-    msg = `已过无责取消线且已有 ${others} 位同学报名，取消将按规则扣除 ${penalty} 信用分并通知所有成员，确定取消吗？`
+    msg = `已过无责取消线且已有 ${others} 位同学报名，取消将按已报名人数扣减信誉并通知所有成员，确定取消吗？`
   } else {
     msg = `当前在无责取消线内，取消将通知已报名的 ${others} 位同学，确定取消吗？`
   }
@@ -240,6 +282,33 @@ function openReviewFor(member) {
 
 function onReviewed(userId) {
   reviewedIds.value = new Set([...reviewedIds.value, userId])
+}
+
+async function onFeedbackSubmitted() {
+  await load()
+}
+
+async function onBlockMember(member) {
+  if (!gathering.value) return
+  try {
+    await showConfirmDialog({
+      title: '移出并拉黑本局',
+      message: `确认将「${member.nickname}」移出本局并禁止其再次报名或进入本群吗？\n开场前移出将释放名额，且不会扣除对方信誉。`,
+      confirmButtonText: '确认移出',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await blockGatheringUser(gathering.value.id, member.userId, { silent: true })
+    showSuccessToast(`已将「${member.nickname}」移出并禁止再入本局`)
+    await load()
+  } catch (err) {
+    if (err.code !== ErrorCode.UNAUTHORIZED && err.code !== ErrorCode.BANNED) {
+      showToast(err.message || '操作失败')
+    }
+  }
 }
 
 function openReportFor(member, { appealHint = false } = {}) {
@@ -346,6 +415,10 @@ watch(
           <button type="button" class="share-btn" data-testid="share-btn" @click="onShareLink">分享</button>
         </div>
         <h2 class="title" data-testid="detail-title">{{ gathering.title }}</h2>
+        <div v-if="gathering.presetTags?.length || gathering.customTags?.length" class="detail-tags" data-testid="detail-tags">
+          <span v-for="t in gathering.presetTags || []" :key="`p-${t}`" class="tag-pill">{{ t }}</span>
+          <span v-for="t in gathering.customTags || []" :key="`c-${t}`" class="tag-pill is-custom">#{{ t }}</span>
+        </div>
         <p v-if="gathering.description" class="desc">{{ gathering.description }}</p>
 
         <dl class="info-list">
@@ -366,7 +439,7 @@ watch(
           <dt>人数规模</dt>
           <dd>{{ gathering.minPeople }}～{{ gathering.maxPeople }} 人（当前 {{ gathering.currentPeople }} 人，剩余 {{ remainingPeople }} 空位）</dd>
           <dt>时间窗</dt>
-          <dd>开场前 {{ gathering.freeCancelMinutes }} 分钟无责退出 · 开场后 {{ gathering.attendanceWindowMinutes }} 分钟出勤确认</dd>
+          <dd>开场前 {{ gathering.freeCancelMinutes }} 分钟无责退出 · 开场前后各 {{ gathering.attendanceWindowMinutes }} 分钟对称出勤窗</dd>
           <dt>聊天室</dt>
           <dd>{{ ROOM_STATUS[gathering.roomStatus] || '已初始化' }}</dd>
         </dl>
@@ -389,6 +462,7 @@ watch(
               <div class="member-name">
                 <strong>{{ m.nickname }}</strong>
                 <van-tag v-if="m.role === 1" type="primary" plain round>发起人</van-tag>
+                <CreditLevelBadge v-if="m.role === 1 && gathering.creditLevel" :level="gathering.creditLevel" compact />
                 <van-tag
                   v-if="attendanceStatusMeta(m.attendanceStatus)"
                   :type="attendanceStatusMeta(m.attendanceStatus).type"
@@ -402,7 +476,16 @@ watch(
             </div>
             <div class="member-right">
               <VerifyBadge :verify-level="m.verifyLevel" :school-code="m.schoolCode" :gender="m.gender" />
-              <div v-if="m.userId !== auth.profile?.id && (canReviewPeers || canReportMembers || canApplyFriend)" class="member-ops" @click.stop>
+              <div v-if="m.userId !== auth.profile?.id && (canReviewPeers || canReportMembers || canApplyFriend || canBlockMembersPreStart)" class="member-ops" @click.stop>
+                <button
+                  v-if="canBlockMembersPreStart"
+                  type="button"
+                  class="op-btn is-report"
+                  :data-block-member="m.userId"
+                  @click="onBlockMember(m)"
+                >
+                  移出本局
+                </button>
                 <button
                   v-if="canApplyFriend"
                   type="button"
@@ -438,8 +521,50 @@ watch(
         </ul>
       </section>
 
+      <section v-if="gathering.status === 4 && (canSubmitFeedback || feedbackSummary)" class="card feedback-card" data-testid="gathering-feedback-section">
+        <div class="fb-head">
+          <div class="section-title" style="margin-bottom: 0">活动整体评价</div>
+          <van-tag v-if="feedbackGrade" :type="feedbackGrade.type" round data-testid="detail-feedback-grade">
+            {{ feedbackGrade.label }}
+          </van-tag>
+        </div>
+        <p v-if="feedbackSummary && !feedbackSummary.visible" class="fb-tip">
+          {{ feedbackSummary.mySubmitted ? '你已提交匿名活动评价，将于活动结束满 24 小时清算后公开。' : '活动评价采用 24 小时匿名盲评机制，结束满 24 小时后统一公开结果。' }}
+        </p>
+        <template v-else-if="feedbackSummary && feedbackSummary.visible">
+          <p v-if="feedbackSummary.count > 0" class="fb-stats">
+            共收到 {{ feedbackSummary.count }} 条匿名评价 · 均分 {{ Number(feedbackSummary.avgScore || 0).toFixed(1) }}★
+            <span v-if="feedbackPage?.wantAgainRate != null"> · {{ Math.round(feedbackPage.wantAgainRate * 100) }}% 愿意再参加</span>
+          </p>
+          <p v-else class="fb-tip">本次活动暂无匿名评价</p>
+          <ul v-if="feedbackPage?.records?.length" class="fb-list">
+            <li v-for="(fb, idx) in feedbackPage.records" :key="idx" class="fb-item">
+              <div class="fb-item-top">
+                <van-tag :type="reviewRatingMeta(fb.overallScore).type" round>{{ fb.overallScore }}★ {{ reviewRatingMeta(fb.overallScore).label }}</van-tag>
+                <span class="fb-anon">匿名参与者</span>
+              </div>
+              <div v-if="fb.tags?.length" class="fb-item-tags">
+                <span v-for="t in fb.tags" :key="t" class="tag-pill">{{ t }}</span>
+              </div>
+              <p v-if="fb.comment" class="fb-comment">{{ fb.comment }}</p>
+            </li>
+          </ul>
+        </template>
+        <van-button
+          v-if="canSubmitFeedback"
+          size="small"
+          round
+          type="primary"
+          plain
+          data-testid="btn-open-feedback"
+          @click="feedbackModalShow = true"
+        >
+          匿名评价本次活动（5 星）
+        </van-button>
+      </section>
+
       <section v-if="myMember?.attendanceStatus === 2 && initiatorMember" class="appeal-banner" data-testid="wrong-noshow-banner">
-        <p>你已被标记为「爽约」（-10 分）。如你实际已到场被误标，可提交申诉由管理员调阅聊天记录裁决退分。</p>
+        <p>你已被标记为「爽约」。如你实际已到场被误标，可提交申诉由管理员调阅聊天记录裁决并恢复信誉。</p>
         <van-button
           size="small"
           round
@@ -465,14 +590,14 @@ watch(
           一键定向邀约搭子好友
         </van-button>
         <van-button
-          v-if="isInitiator && gathering.status === 3"
+          v-if="canOpenAttendance"
           round
           block
           type="success"
           data-testid="btn-attendance"
           @click="openAttendance"
         >
-          现场出勤点名（三段式时间窗）
+          {{ gathering.status === 3 ? '现场出勤点名（对称窗 · 可修改）' : '提前签到点名（开场前仅可标到场）' }}
         </van-button>
         <van-button
           v-if="canEnterChat"
@@ -546,7 +671,15 @@ watch(
       v-model:show="reviewModalShow"
       :gathering-id="gathering.id"
       :target-member="reviewTarget"
+      :participant-count="(gathering.members || []).length"
       @submitted="onReviewed"
+    />
+    <FeedbackModal
+      v-if="gathering"
+      v-model:show="feedbackModalShow"
+      :gathering-id="gathering.id"
+      :gathering-title="gathering.title"
+      @submitted="onFeedbackSubmitted"
     />
     <ReportModal
       v-if="gathering"
@@ -625,6 +758,85 @@ watch(
   margin: 10px 0 6px;
   font-size: 18px;
   color: #1f1f24;
+}
+
+.detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.tag-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f2f3f5;
+  color: #4b4c52;
+  font-size: 11px;
+}
+
+.tag-pill.is-custom {
+  background: #edf5ff;
+  color: #1664d8;
+}
+
+.feedback-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fb-tip,
+.fb-stats {
+  margin: 0;
+  font-size: 12px;
+  color: #646566;
+  line-height: 1.5;
+}
+
+.fb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fb-item {
+  padding-top: 8px;
+  border-top: 1px solid #f2f3f5;
+}
+
+.fb-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fb-anon {
+  font-size: 11px;
+  color: #969799;
+}
+
+.fb-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.fb-comment {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #323233;
+  line-height: 1.5;
 }
 
 .desc {

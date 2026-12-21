@@ -70,10 +70,11 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       strictPort: true,
+      // 保留原始 Host（镜像生产 Nginx proxy_set_header Host $host），避免 Spring Boot #15 CORS 校验将同源 Vite 代理请求误判为跨域 403
       proxy: {
-        '/api': { target: proxyTarget, changeOrigin: true },
-        '/uploads': { target: proxyTarget, changeOrigin: true },
-        '/ws': { target: proxyTarget, changeOrigin: true, ws: true }
+        '/api': { target: proxyTarget, changeOrigin: false },
+        '/uploads': { target: proxyTarget, changeOrigin: false },
+        '/ws': { target: proxyTarget, changeOrigin: false, ws: true }
       }
     },
     build: {

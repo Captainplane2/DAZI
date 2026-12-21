@@ -4,14 +4,16 @@ import { useRouter } from 'vue-router'
 import { showSuccessToast } from 'vant'
 import 'vant/es/toast/style'
 import { useNotificationStore } from '@/stores/notifications'
+import { sanitizeStudentNoticeContent } from '@/constants/credit'
 import { formatDateTime } from '@/constants/gatherings'
 
 const router = useRouter()
 const notifications = useNotificationStore()
 
 function routeForNotice(item) {
-  // POST_REMOVED 仅展示通知，严禁跳转到已下架的动态详情
-  if (item.type === 'POST_REMOVED') return null
+  // POST_REMOVED 与 GATHERING_REMOVED 仅展示提醒，不跳已下架动态或被移出聊天室
+  if (item.type === 'POST_REMOVED' || item.type === 'GATHERING_REMOVED') return null
+  if (item.type === 'ATTENDANCE_PENALTY' || item.type === 'REPUTATION_RECOVERED') return { name: 'credit-logs' }
   if (item.type === 'FRIEND_REQUEST') return { name: 'friends', query: { tab: 'pending' } }
   if (item.type === 'FRIEND_INVITE' && item.refId) {
     return { name: 'gathering-detail', params: { id: item.refId } }
@@ -22,8 +24,14 @@ function routeForNotice(item) {
 function noticeHint(item) {
   if (item.type === 'FRIEND_REQUEST') return '查看好友申请 →'
   if (item.type === 'FRIEND_INVITE' && item.refId) return '查看受邀组局 →'
+  if (item.type === 'ATTENDANCE_PENALTY' || item.type === 'REPUTATION_RECOVERED') return '查看信誉记录 →'
   if (item.type === 'POST_REMOVED') return '违规下架提醒'
+  if (item.type === 'GATHERING_REMOVED') return '本局移出提醒（不影响信誉）'
   return ''
+}
+
+function displayContent(item) {
+  return sanitizeStudentNoticeContent(item.type, item.content)
 }
 
 async function onMarkOne(item) {
@@ -96,8 +104,8 @@ onMounted(() => {
           </div>
           <span class="notice-time">{{ formatDateTime(item.createdAt) }}</span>
         </div>
-        <p class="notice-content">{{ item.content }}</p>
-        <div v-if="noticeHint(item)" class="notice-hint" :class="{ 'is-muted': item.type === 'POST_REMOVED' }" data-testid="notice-hint">
+        <p class="notice-content">{{ displayContent(item) }}</p>
+        <div v-if="noticeHint(item)" class="notice-hint" :class="{ 'is-muted': item.type === 'POST_REMOVED' || item.type === 'GATHERING_REMOVED' }" data-testid="notice-hint">
           {{ noticeHint(item) }}
         </div>
       </li>

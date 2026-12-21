@@ -1,6 +1,7 @@
 <script setup>
 import { useRouter } from 'vue-router'
 import { useNotificationStore } from '@/stores/notifications'
+import { sanitizeStudentNoticeContent } from '@/constants/credit'
 
 const router = useRouter()
 const notifications = useNotificationStore()
@@ -24,7 +25,7 @@ function openNotice() {
     <div v-if="notifications.banner" class="notify-banner" data-testid="notify-banner" @click="openNotice">
       <div class="banner-body">
         <strong>🔔 {{ notifications.banner.title }}</strong>
-        <span>{{ notifications.banner.content }}</span>
+        <span>{{ sanitizeStudentNoticeContent(notifications.banner.type, notifications.banner.content) }}</span>
       </div>
       <button type="button" class="banner-close" aria-label="关闭提醒" @click.stop="notifications.dismissBanner">×</button>
     </div>

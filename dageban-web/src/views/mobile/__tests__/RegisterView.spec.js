@@ -60,13 +60,19 @@ describe('校园邮箱注册页', () => {
     expect(wrapper.find('[data-testid="send-code"]').text()).toBe('发送验证码')
   })
 
-  it('注册成功后跳转登录页并带上邮箱，验证码以字符串提交', async () => {
+  it('未勾选用户协议与隐私政策时拦截提交，勾选后注册成功并跳转登录页', async () => {
     authApi.register.mockResolvedValue({ id: 3 })
     const { wrapper, router } = await mountRegister()
     await wrapper.find('input[name="email"]').setValue('s1@hnu.edu.cn')
     await wrapper.find('input[name="code"]').setValue('012345')
     await wrapper.find('input[name="password"]').setValue('password1')
     await wrapper.find('input[name="confirm"]').setValue('password1')
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.register).not.toHaveBeenCalled()
+
+    await wrapper.find('[data-testid="register-agree"]').setValue(true)
     await wrapper.find('form').trigger('submit')
     await vi.waitFor(() => {
       expect(router.currentRoute.value.name).toBe('login')

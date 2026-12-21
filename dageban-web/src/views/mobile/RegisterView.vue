@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showSuccessToast } from 'vant'
+import { showSuccessToast, showToast } from 'vant'
 import 'vant/es/toast/style'
 import { SCHOOLS, getSchool, isCampusEmail, passwordProblem } from '@/constants/schools'
 import { register, sendEmailCode } from '@/api/auth'
@@ -10,7 +10,7 @@ import { useCountdown } from '@/composables/useCountdown'
 const route = useRoute()
 const router = useRouter()
 
-const form = reactive({ schoolCode: 'HNU', email: '', code: '', password: '', confirm: '' })
+const form = reactive({ schoolCode: 'HNU', email: '', code: '', password: '', confirm: '', agreed: false })
 const school = computed(() => getSchool(form.schoolCode))
 const emailValid = computed(() => isCampusEmail(form.email, form.schoolCode))
 const { remaining, running, start } = useCountdown(60)
@@ -54,6 +54,10 @@ async function onSendCode() {
 }
 
 async function onSubmit() {
+  if (!form.agreed) {
+    showToast('请先阅读并同意《用户服务协议》与《隐私政策》')
+    return
+  }
   submitting.value = true
   try {
     const email = form.email.trim()
@@ -149,6 +153,15 @@ async function onSubmit() {
         />
       </van-cell-group>
       <p class="auth-tip">验证码 5 分钟内有效，同一邮箱 60 秒内只能发送一次；连续输错 5 次将锁定 30 分钟。</p>
+      <label class="agree-row">
+        <input v-model="form.agreed" type="checkbox" data-testid="register-agree" />
+        <span>
+          我已阅读并同意
+          <router-link :to="{ name: 'agreement' }">《用户服务协议》</router-link>
+          与
+          <router-link :to="{ name: 'privacy' }">《隐私政策》</router-link>
+        </span>
+      </label>
       <div class="auth-actions">
         <van-button round block type="primary" native-type="submit" :loading="submitting" loading-text="注册中…">注册</van-button>
         <router-link class="auth-link" :to="{ name: 'login', query: route.query.redirect ? { redirect: route.query.redirect } : {} }">
@@ -235,5 +248,22 @@ async function onSubmit() {
   font-size: 13px;
   color: var(--dz-primary);
   text-decoration: none;
+}
+
+.agree-row {
+  margin-top: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #646566;
+  cursor: pointer;
+}
+
+.agree-row a {
+  color: var(--dz-primary);
+  text-decoration: none;
+  font-weight: 600;
 }
 </style>

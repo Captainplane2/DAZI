@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getCreditLogs } from '@/api/credit'
-import { creditReasonLabel } from '@/constants/credit'
+import { creditDirectionMeta, creditLevelMeta, creditReasonLabel } from '@/constants/credit'
 import { formatDateTime } from '@/constants/gatherings'
 import { useAuthStore } from '@/stores/auth'
 
@@ -15,8 +15,10 @@ const page = ref(1)
 const size = 20
 const loading = ref(false)
 
-const score = computed(() => auth.profile?.creditScore ?? 80)
-const isRestricted = computed(() => score.value < 60)
+const levelMeta = computed(() =>
+  creditLevelMeta(auth.profile?.creditLevel, auth.profile?.creditScore)
+)
+const isDormant = computed(() => Boolean(auth.profile?.reputationDormant))
 
 async function load(targetPage = 1) {
   loading.value = true
@@ -40,39 +42,42 @@ onMounted(() => load(1))
 
 <template>
   <div class="credit-page" data-testid="credit-logs-page">
-    <section class="score-card" :class="{ 'is-low': isRestricted }">
-      <div class="score-label">当前信用分（范围 0～100）</div>
-      <div class="score-value" data-testid="credit-score-value">{{ score }}</div>
-      <p v-if="isRestricted" class="score-tip" data-testid="credit-restricted-tip">
-        当前信用分低于 60：禁止发起新组局且最多同时参与 1 个未结束组局；若因扣分跌破 40 分将冻结 7 天（解冻后正向加分不触发重冻，具体冻结状态以操作时服务端判定为准）。
+    <section class="score-card" :class="`tone-${levelMeta.tone}`">
+      <div class="score-label">当前信誉等级（学生端隐藏具体数字分值）</div>
+      <div class="score-value" data-testid="credit-level-value">{{ levelMeta.label }}</div>
+
+      <p v-if="levelMeta.warning" class="score-tip" data-testid="credit-restricted-tip">
+        {{ levelMeta.warning }}
       </p>
       <p v-else class="score-tip">
-        信用良好：按时到场完局 +2 分（结束 48h 结算），收到好评 +1 分/条（单局封顶 +3）；过无责线退出 -5，爽约 -10。
+        按时到场完局与收获 4～5 星好评将于活动结束满 24 小时后统一提升信誉；前两档保持近 60 天内至少 1 次正常完局即可保鲜等级。
+      </p>
+
+      <p v-if="isDormant" class="dormant-note" data-testid="credit-dormant-tip">
+        提示：你近 60 天未参与线下组局，当前暂柔和展示为「信誉良好」（底分未扣减），完成 1 次正常履约后即自动恢复原高信誉等级。
       </p>
     </section>
 
     <section class="logs-card">
       <div class="logs-head">
-        <strong>信用分变动流水（共 {{ total }} 条）</strong>
+        <strong>信誉变动记录（共 {{ total }} 条）</strong>
         <button type="button" class="refresh-btn" :disabled="loading" @click="load(page)">刷新</button>
       </div>
 
-      <div v-if="loading && records.length === 0" class="center-pad"><van-loading>加载流水中…</van-loading></div>
-      <van-empty v-else-if="records.length === 0" description="暂无信用分变动记录" />
+      <div v-if="loading && records.length === 0" class="center-pad"><van-loading>加载记录中…</van-loading></div>
+      <van-empty v-else-if="records.length === 0" description="暂无信誉变动记录" />
       <ul v-else class="log-list" data-testid="credit-log-list">
         <li v-for="item in records" :key="item.id" class="log-row" :data-log-id="item.id">
           <div class="log-main">
             <div class="log-title">
               <strong>{{ creditReasonLabel(item.reasonType) }}</strong>
-              <span class="log-delta" :class="item.changeVal >= 0 ? 'is-plus' : 'is-minus'">
-                {{ item.changeVal >= 0 ? `+${item.changeVal}` : item.changeVal }}
+              <span class="log-delta" :class="`is-${creditDirectionMeta(item.changeVal, item.reasonType).kind}`">
+                {{ creditDirectionMeta(item.changeVal, item.reasonType).label }}
               </span>
             </div>
             <div class="log-meta">
-              <span>余额：{{ item.balanceAfter }}</span>
               <span>{{ formatDateTime(item.createdAt) }}</span>
             </div>
-            <p v-if="item.remark" class="log-remark">{{ item.remark }}</p>
             <button
               v-if="item.refGatheringId"
               type="button"
@@ -108,8 +113,28 @@ onMounted(() => load(1))
   background: linear-gradient(135deg, #ff6b3d, #ffb347);
 }
 
-.score-card.is-low {
-  background: linear-gradient(135deg, #d93829, #f58220);
+.score-card.tone-gold {
+  background: linear-gradient(135deg, #c9890b, #f0b93c);
+}
+
+.score-card.tone-green {
+  background: linear-gradient(135deg, #0b9b52, #3bc97c);
+}
+
+.score-card.tone-blue {
+  background: linear-gradient(135deg, #2563eb, #60a5fa);
+}
+
+.score-card.tone-amber {
+  background: linear-gradient(135deg, #d46b08, #faad14);
+}
+
+.score-card.tone-orange {
+  background: linear-gradient(135deg, #d4380d, #fa8c16);
+}
+
+.score-card.tone-red {
+  background: linear-gradient(135deg, #a8071a, #f5222d);
 }
 
 .score-label {
@@ -118,17 +143,26 @@ onMounted(() => load(1))
 }
 
 .score-value {
-  margin: 6px 0;
-  font-size: 40px;
+  margin: 8px 0;
+  font-size: 28px;
   font-weight: 700;
-  line-height: 1.1;
+  line-height: 1.2;
 }
 
 .score-tip {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  opacity: 0.94;
+  opacity: 0.95;
+}
+
+.dormant-note {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .logs-card {
@@ -185,16 +219,30 @@ onMounted(() => load(1))
 }
 
 .log-delta {
-  font-size: 16px;
-  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .log-delta.is-plus {
-  color: #07c160;
+  background: #e8fff1;
+  color: #078344;
 }
 
 .log-delta.is-minus {
-  color: #ee0a24;
+  background: #fff1f0;
+  color: #cf1322;
+}
+
+.log-delta.is-recover {
+  background: #edf5ff;
+  color: #1664d8;
+}
+
+.log-delta.is-neutral {
+  background: #f2f3f5;
+  color: #646566;
 }
 
 .log-meta {
@@ -203,12 +251,6 @@ onMounted(() => load(1))
   margin-top: 4px;
   font-size: 12px;
   color: #969799;
-}
-
-.log-remark {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #646566;
 }
 
 .ref-link {

@@ -1,6 +1,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { showDialog, showToast } from 'vant'
+import 'vant/es/toast/style'
+import 'vant/es/dialog/style'
 import { listGatherings, listPreviewGatherings } from '@/api/gathering'
 import {
   CATEGORIES,
@@ -10,6 +13,7 @@ import {
   SCHOOL_SCOPES
 } from '@/constants/gatherings'
 import { resolveUserLocation } from '@/platform/geolocation'
+import { consentReady, hasConsent } from '@/platform/consent'
 import { useAuthStore } from '@/stores/auth'
 import GatheringCard from '@/components/GatheringCard.vue'
 
@@ -19,10 +23,11 @@ const auth = useAuthStore()
 const filters = reactive({
   schoolScope: 2,
   category: '',
-  sort: 'startTime'
+  sort: 'recommend'
 })
 
 const locationState = ref(null)
+const requestingLoc = ref(false)
 const records = ref([])
 const total = ref(0)
 const page = ref(1)
@@ -36,10 +41,45 @@ const previewLoading = ref(false)
 const previewCategory = ref('')
 
 const isStudent = computed(() => auth.isLoggedIn && auth.profile && !auth.isAdmin)
+const canAccessLocationSdk = computed(() => !consentReady.value || hasConsent.value)
+const hasRealLocation = computed(() => locationState.value?.status === 'granted')
 
-async function initLocation() {
-  if (!isStudent.value) return
-  locationState.value = await resolveUserLocation(auth.profile.schoolCode)
+async function initLocation({ interactive = false } = {}) {
+  if (!isStudent.value || !canAccessLocationSdk.value) return false
+  requestingLoc.value = true
+  try {
+    locationState.value = await resolveUserLocation({ requestPermission: true })
+    if (locationState.value.status === 'granted') {
+      return true
+    }
+    if (interactive) {
+      showDialog({
+        title: '需要开启定位权限',
+        message:
+          locationState.value.message ||
+          '您已拒绝定位权限。请在手机系统设置或浏览器站点权限中开启位置服务后重试，否则无法展示距离与按距离排序。'
+      }).catch(() => {})
+    }
+    return false
+  } finally {
+    requestingLoc.value = false
+  }
+}
+
+async function onEnableLocation() {
+  const ok = await initLocation({ interactive: true })
+  if (ok) {
+    showToast('定位已开启')
+    await fetchSquare(1)
+  }
+}
+
+async function selectSort(nextSort) {
+  if (nextSort === 'distance' && !hasRealLocation.value) {
+    const ok = await initLocation({ interactive: true })
+    if (!ok) return
+  }
+  filters.sort = nextSort
 }
 
 async function fetchPreview() {
@@ -71,7 +111,7 @@ async function fetchSquare(targetPage = 1) {
       sort: filters.sort
     }
     if (filters.category) query.category = filters.category
-    if (locationState.value?.source === 'gps') {
+    if (hasRealLocation.value) {
       query.lat = locationState.value.lat
       query.lng = locationState.value.lng
     }
@@ -87,7 +127,9 @@ async function fetchSquare(targetPage = 1) {
 
 async function refreshAll() {
   if (!isStudent.value) return
-  if (!locationState.value) await initLocation()
+  if (!locationState.value && canAccessLocationSdk.value) {
+    await initLocation()
+  }
   await fetchSquare(1)
 }
 
@@ -103,6 +145,12 @@ watch(isStudent, (ok) => {
   else if (!auth.isLoggedIn) fetchPreview()
 })
 
+watch(hasConsent, (agreed) => {
+  if (agreed && isStudent.value && !locationState.value) {
+    refreshAll()
+  }
+})
+
 onMounted(() => {
   if (isStudent.value) refreshAll()
   else if (!auth.isLoggedIn) fetchPreview()
@@ -115,7 +163,7 @@ onMounted(() => {
       <div class="hero-top">
         <div>
           <h2>一个人太无聊？来搭个伴 🎈</h2>
-          <p>湖大 · 中南 · 湖师大，随手开一个 2～8 人小局</p>
+          <p>湖大 · 中南 · 湖师大，随手开一个 2～8 人线下小局</p>
         </div>
         <van-button
           v-if="isStudent"
@@ -204,10 +252,24 @@ onMounted(() => {
 
     <template v-else>
       <section class="location-bar" data-testid="location-bar">
-        <span v-if="locationState?.source === 'gps'">📍 已定位（GCJ-02 纠偏）</span>
-        <span v-else-if="locationState">📍 未授予定位，按「{{ locationState.landmark }}」估算距离</span>
-        <span v-else>📍 正在获取距离基准…</span>
-        <router-link :to="{ name: 'my-gatherings' }" class="mine-link">我的组局 →</router-link>
+        <span v-if="hasRealLocation">📍 已开启实时定位</span>
+        <span v-else-if="locationState" class="loc-denied">
+          📍 未开启定位权限，已隐藏距离
+          <button
+            type="button"
+            class="loc-retry-btn"
+            :disabled="requestingLoc"
+            data-testid="btn-enable-location"
+            @click="onEnableLocation"
+          >
+            {{ requestingLoc ? '请求中…' : '开启定位' }}
+          </button>
+        </span>
+        <span v-else>📍 正在获取定位权限…</span>
+        <div class="bar-links">
+          <router-link :to="{ name: 'recommended-users' }" class="peer-link" data-testid="go-recommended-users">✨ 同频搭子</router-link>
+          <router-link :to="{ name: 'my-gatherings' }" class="mine-link">我的组局 →</router-link>
+        </div>
       </section>
 
       <section class="filter-bar">
@@ -228,9 +290,18 @@ onMounted(() => {
           <button
             type="button"
             class="seg-btn"
+            :class="{ 'is-active': filters.sort === 'recommend' }"
+            data-sort="recommend"
+            @click="selectSort('recommend')"
+          >
+            推荐
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
             :class="{ 'is-active': filters.sort === 'startTime' }"
             data-sort="startTime"
-            @click="filters.sort = 'startTime'"
+            @click="selectSort('startTime')"
           >
             按时间
           </button>
@@ -239,7 +310,7 @@ onMounted(() => {
             class="seg-btn"
             :class="{ 'is-active': filters.sort === 'distance' }"
             data-sort="distance"
-            @click="filters.sort = 'distance'"
+            @click="selectSort('distance')"
           >
             按距离
           </button>
@@ -273,7 +344,11 @@ onMounted(() => {
       <van-empty v-else-if="loadError" image="network" :description="loadError">
         <van-button round size="small" type="primary" @click="fetchSquare(page)">重试</van-button>
       </van-empty>
-      <van-empty v-else-if="records.length === 0" image="search" description="当前筛选下还没有招募中的组局">
+      <van-empty
+        v-else-if="records.length === 0"
+        image="search"
+        :description="filters.sort === 'recommend' ? '暂无可推荐的组局（可能已达活跃上限或正在招募为空），可切换按时间看看或自己开一局' : '当前筛选下还没有招募中的组局'"
+      >
         <van-button round size="small" type="primary" @click="router.push({ name: 'gathering-publish' })">我来开一局</van-button>
       </van-empty>
       <div v-else class="card-list" data-testid="square-list">
@@ -281,6 +356,7 @@ onMounted(() => {
           v-for="item in records"
           :key="item.id"
           :gathering="item"
+          :show-distance="hasRealLocation"
           @open="(id) => router.push({ name: 'gathering-detail', params: { id } })"
         />
         <div v-if="total > size" class="pager">
@@ -400,6 +476,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 8px 12px;
   border-radius: 10px;
   background: #fff;
@@ -407,6 +484,32 @@ onMounted(() => {
   color: #646566;
 }
 
+.loc-denied {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.loc-retry-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--dz-primary);
+  border-radius: 999px;
+  background: #fff4ef;
+  color: var(--dz-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bar-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.peer-link,
 .mine-link {
   color: var(--dz-primary);
   text-decoration: none;
@@ -418,7 +521,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .segment {
@@ -429,7 +533,7 @@ onMounted(() => {
 }
 
 .seg-btn {
-  padding: 4px 10px;
+  padding: 4px 9px;
   border: none;
   border-radius: 999px;
   background: transparent;

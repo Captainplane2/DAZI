@@ -1,8 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { getSchoolCenter, YUELU_BOUNDS } from '@/constants/schools'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { showToast } from 'vant'
+import 'vant/es/toast/style'
+import { YUELU_BOUNDS } from '@/constants/schools'
 import { isInYueluBounds } from '@/utils/geo'
 import { hasAmapKey, loadAmap } from '@/platform/amap'
+import { resolveUserLocation } from '@/platform/geolocation'
 
 const props = defineProps({
   schoolCode: { type: String, default: 'HNU' },
@@ -17,20 +20,20 @@ const emit = defineEmits(['update:modelValue'])
 const mapEl = ref(null)
 const mapReady = ref(false)
 const mapError = ref('')
-const manualMode = ref(!hasAmapKey())
 const keyword = ref('')
 const searching = ref(false)
 const pois = ref([])
 const searchTip = ref('')
 const boundsError = ref('')
 
+const locLoading = ref(true)
+const userLocation = ref({ status: 'pending', lat: null, lng: null, message: '' })
+
 let mapInstance = null
 let markerInstance = null
 let placeSearch = null
 let geocoder = null
 let amapGlobal = null
-
-const center = computed(() => getSchoolCenter(props.schoolCode))
 
 function updateLocation(patch) {
   emit('update:modelValue', { ...props.modelValue, ...patch })
@@ -78,25 +81,53 @@ function runSearch() {
       pois.value = result.poiList.pois
     } else {
       pois.value = []
-      searchTip.value = '未检索到地点或高德检索异常，可点击地图选点或切换手动填写'
+      searchTip.value = '未检索到匹配地点，请更换关键词或直接在地图上点击选点'
     }
   })
 }
 
+function pickMyCurrentLocation() {
+  if (userLocation.value.status !== 'granted' || userLocation.value.lat == null) {
+    showToast('请先开启定位权限')
+    return
+  }
+  const lat = Number(Number(userLocation.value.lat).toFixed(6))
+  const lng = Number(Number(userLocation.value.lng).toFixed(6))
+  if (!isInYueluBounds(lat, lng)) {
+    boundsError.value = '当前定位超出岳麓山大学城范围，请在地图虚线框内搜索或点击选点'
+    return
+  }
+  boundsError.value = ''
+  moveMarker(lng, lat)
+  if (geocoder) {
+    geocoder.getAddress([lng, lat], (status, result) => {
+      const formatted = status === 'complete' ? result?.regeocode?.formattedAddress || '' : ''
+      const aois = result?.regeocode?.aois || []
+      const name = (aois[0]?.name || formatted || '我的当前位置').slice(0, 100)
+      updateLocation({ poiId: '', locationName: name, address: formatted.slice(0, 200), lat, lng })
+    })
+  } else {
+    updateLocation({ poiId: '', locationName: '我的当前位置', address: '', lat, lng })
+  }
+}
+
 async function initMap() {
-  if (!mapEl.value || manualMode.value) return
+  if (!mapEl.value || userLocation.value.status !== 'granted') return
+  if (!hasAmapKey()) {
+    mapError.value = '当前环境未配置高德地图 Key，无法加载地图选点；你仍可使用「使用当前定位」填入精确坐标。'
+    return
+  }
   mapError.value = ''
   try {
     const AMap = await loadAmap()
     amapGlobal = AMap
-    const startLng = props.modelValue.lng ?? center.value.lng
-    const startLat = props.modelValue.lat ?? center.value.lat
+    const startLng = props.modelValue.lng ?? userLocation.value.lng
+    const startLat = props.modelValue.lat ?? userLocation.value.lat
     mapInstance = new AMap.Map(mapEl.value, {
-      zoom: 15,
+      zoom: 16,
       center: [startLng, startLat],
       resizeEnable: true
     })
-    // 绘制岳麓山大学城允许范围虚线框
     const boundsRect = new AMap.Polygon({
       path: [
         [YUELU_BOUNDS.minLng, YUELU_BOUNDS.minLat],
@@ -134,8 +165,7 @@ async function initMap() {
     })
     mapReady.value = true
   } catch (err) {
-    mapError.value = err?.message || '高德地图加载失败，已自动切换手动填地点模式'
-    switchManual(true)
+    mapError.value = err?.message || '高德地图加载失败，请检查网络或刷新重试'
   }
 }
 
@@ -148,26 +178,21 @@ function destroyMap() {
   }
 }
 
-function switchManual(toManual) {
-  manualMode.value = toManual
-  boundsError.value = ''
-  if (toManual) {
-    destroyMap()
-    // 手动兜底模式清空坐标，由服务端按所属学校默认中心坐标兜底
-    updateLocation({ poiId: '', lat: null, lng: null })
-  } else {
+async function requestLocation({ notifyOnFail = false } = {}) {
+  locLoading.value = true
+  destroyMap()
+  const res = await resolveUserLocation({ requestPermission: true })
+  userLocation.value = res
+  locLoading.value = false
+  if (res.status === 'granted') {
     setTimeout(initMap, 0)
+  } else if (notifyOnFail) {
+    showToast(res.message || '请开启定位权限后重试')
   }
 }
 
-watch(() => props.schoolCode, () => {
-  if (mapInstance && props.modelValue.lat == null) {
-    mapInstance.setCenter([center.value.lng, center.value.lat])
-  }
-})
-
 onMounted(() => {
-  if (!manualMode.value) initMap()
+  requestLocation()
 })
 onBeforeUnmount(destroyMap)
 </script>
@@ -176,14 +201,40 @@ onBeforeUnmount(destroyMap)
   <div class="picker" data-testid="location-picker">
     <div class="picker-head">
       <span class="picker-label">集合地点（岳麓山大学城内）</span>
-      <button type="button" class="mode-toggle" data-testid="toggle-manual-location" @click="switchManual(!manualMode)">
-        {{ manualMode ? '切换高德地图选点' : '改用手动填地点' }}
+      <button
+        v-if="userLocation.status === 'granted'"
+        type="button"
+        class="mode-toggle"
+        data-testid="use-current-location"
+        @click="pickMyCurrentLocation"
+      >
+        📍 使用当前定位
       </button>
     </div>
 
-    <p v-if="mapError" class="picker-warn">{{ mapError }}</p>
+    <div v-if="locLoading" class="locked-box">
+      <van-loading size="20px">正在获取定位权限…</van-loading>
+    </div>
 
-    <template v-if="!manualMode">
+    <div v-else-if="userLocation.status !== 'granted'" class="locked-box" data-testid="location-locked-panel">
+      <div class="locked-title">需要开启定位权限</div>
+      <p class="locked-desc">
+        {{ userLocation.message || '未开启定位权限时暂不提供地图选点与位置服务（不使用学校中心坐标估算，避免定位偏差）。' }}
+      </p>
+      <van-button
+        round
+        size="small"
+        type="primary"
+        data-testid="request-location-btn"
+        @click="requestLocation({ notifyOnFail: true })"
+      >
+        请求开启定位权限
+      </van-button>
+    </div>
+
+    <template v-else>
+      <p v-if="mapError" class="picker-warn">{{ mapError }}</p>
+
       <div class="search-row">
         <input
           v-model="keyword"
@@ -211,26 +262,6 @@ onBeforeUnmount(destroyMap)
         <span v-if="modelValue.lat != null">（{{ modelValue.lat }}, {{ modelValue.lng }}）</span>
       </div>
     </template>
-
-    <div v-else class="manual-box" data-testid="manual-location-box">
-      <p class="manual-hint">手动模式将使用所属学校默认中心坐标（{{ center.landmark }}：{{ center.lat }}, {{ center.lng }}）估算距离。</p>
-      <van-field
-        :model-value="modelValue.locationName"
-        name="locationName"
-        label="地点名称"
-        maxlength="100"
-        placeholder="例如：湖大南校区图书馆门口"
-        @update:model-value="(val) => updateLocation({ locationName: val })"
-      />
-      <van-field
-        :model-value="modelValue.address"
-        name="address"
-        label="补充说明"
-        maxlength="200"
-        placeholder="选填，如 1 楼大厅集合"
-        @update:model-value="(val) => updateLocation({ address: val })"
-      />
-    </div>
   </div>
 </template>
 
@@ -259,7 +290,33 @@ onBeforeUnmount(destroyMap)
   background: transparent;
   color: var(--dz-primary);
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.locked-box {
+  padding: 20px 14px;
+  border-radius: 10px;
+  background: #fafafa;
+  border: 1px dashed #dcdee0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.locked-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f1f24;
+}
+
+.locked-desc {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #646566;
 }
 
 .search-row {
@@ -348,17 +405,5 @@ onBeforeUnmount(destroyMap)
   margin: 0 0 8px;
   font-size: 12px;
   color: #ee0a24;
-}
-
-.manual-hint {
-  margin: 0 0 8px;
-  font-size: 12px;
-  color: #969799;
-  line-height: 1.5;
-}
-
-.manual-box :deep(.van-cell) {
-  padding-left: 0;
-  padding-right: 0;
 }
 </style>

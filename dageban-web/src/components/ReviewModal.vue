@@ -1,35 +1,40 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { showSuccessToast, showToast } from 'vant'
 import 'vant/es/toast/style'
 import { createReview } from '@/api/review'
 import { ErrorCode } from '@/api/errorCodes'
-import { PRESET_REVIEW_TAGS, REVIEW_RATINGS } from '@/constants/credit'
+import { NEGATIVE_REVIEW_TAGS, PRESET_REVIEW_TAGS, REVIEW_RATINGS, reviewRatingMeta } from '@/constants/credit'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
   gatheringId: { type: [Number, String], required: true },
-  targetMember: { type: Object, default: null }
+  targetMember: { type: Object, default: null },
+  participantCount: { type: Number, default: 2 }
 })
 
 const emit = defineEmits(['update:show', 'submitted'])
 
 const form = reactive({
-  rating: 1,
+  rating: 5,
   tags: [],
   customTag: '',
-  comment: ''
+  comment: '',
+  absent: false
 })
 const submitting = ref(false)
+
+const activeMeta = computed(() => reviewRatingMeta(form.rating))
 
 watch(
   () => props.show,
   (open) => {
     if (open) {
-      form.rating = 1
+      form.rating = 5
       form.tags = []
       form.customTag = ''
       form.comment = ''
+      form.absent = false
     }
   }
 )
@@ -63,11 +68,12 @@ async function onSubmit() {
         toUserId: props.targetMember.userId,
         rating: form.rating,
         tags: [...form.tags],
-        comment: form.comment
+        comment: form.comment,
+        absent: form.absent
       },
       { silent: true }
     )
-    showSuccessToast('评价提交成功')
+    showSuccessToast('匿名评价已提交（24h 结算后公开）')
     emit('submitted', props.targetMember.userId)
     emit('update:show', false)
   } catch (err) {
@@ -89,16 +95,18 @@ async function onSubmit() {
     :show="show"
     position="bottom"
     round
-    :style="{ padding: '16px', maxHeight: '85vh', overflowY: 'auto' }"
+    :style="{ padding: '16px', maxHeight: '88vh', overflowY: 'auto' }"
     @update:show="(v) => emit('update:show', v)"
   >
     <div class="modal-head">
-      <strong>评价同局同伴：{{ targetMember?.nickname }}</strong>
+      <strong>匿名评价同伴：{{ targetMember?.nickname }}</strong>
       <button type="button" class="close-btn" @click="emit('update:show', false)">关闭</button>
     </div>
 
+    <p class="blind-tip">成员互评全程匿名且采用 24 小时盲评机制，活动结束满 24 小时统一清算后公开，防报复性互评。</p>
+
     <div class="section">
-      <div class="label">评分</div>
+      <div class="label">5 星评分</div>
       <div class="rating-grid">
         <button
           v-for="item in REVIEW_RATINGS"
@@ -109,21 +117,22 @@ async function onSubmit() {
           :data-review-rating="item.value"
           @click="form.rating = item.value"
         >
+          <span class="stars">{{ item.value }}★</span>
           <strong>{{ item.label }}</strong>
-          <span>{{ item.hint }}</span>
         </button>
       </div>
+      <div class="rating-hint">{{ activeMeta.hint }}</div>
     </div>
 
     <div class="section">
-      <div class="label">印象标签（可多选，迟到请打「迟到」标签）</div>
+      <div class="label">印象标签（含正向与客观行为标签，迟到请打「迟到」）</div>
       <div class="tag-grid">
         <button
           v-for="tag in PRESET_REVIEW_TAGS"
           :key="tag"
           type="button"
           class="tag-chip"
-          :class="{ 'is-active': form.tags.includes(tag) }"
+          :class="{ 'is-active': form.tags.includes(tag), 'is-negative': NEGATIVE_REVIEW_TAGS.includes(tag) }"
           :data-review-tag="tag"
           @click="toggleTag(tag)"
         >
@@ -138,13 +147,27 @@ async function onSubmit() {
     </div>
 
     <div class="section">
+      <label class="absent-row">
+        <input v-model="form.absent" type="checkbox" data-testid="review-absent" />
+        <span>TA 本次未到场（爽约兜底反馈）</span>
+      </label>
+      <p class="absent-tip">
+        {{
+          participantCount >= 3
+            ? '3～8 人局中若超过半数同伴（且 ≥ 2 人）勾选未到场，将在 24h 清算时按爽约记账（已被标爽约者绝不重复扣减）。'
+            : '2 人局单票不触发自动爽约扣减，如对方确系爽约请提交举报由管理员结合聊天记录裁决。'
+        }}
+      </p>
+    </div>
+
+    <div class="section">
       <div class="label">文字评价（选填，最多 200 字）</div>
       <textarea
         v-model="form.comment"
         rows="3"
         maxlength="200"
         class="comment-box"
-        placeholder="分享本次组局的真实感受…"
+        placeholder="客观分享与该同伴的相处体验…"
         data-testid="review-comment"
       />
     </div>
@@ -157,7 +180,7 @@ async function onSubmit() {
       data-testid="review-submit"
       @click="onSubmit"
     >
-      提交评价
+      提交匿名评价
     </van-button>
   </van-popup>
 </template>
@@ -167,7 +190,7 @@ async function onSubmit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
   font-size: 15px;
   color: #1f1f24;
 }
@@ -178,6 +201,16 @@ async function onSubmit() {
   color: #969799;
   font-size: 13px;
   cursor: pointer;
+}
+
+.blind-tip {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7f8fa;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #646566;
 }
 
 .section {
@@ -193,33 +226,39 @@ async function onSubmit() {
 
 .rating-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .rating-btn {
-  padding: 10px 6px;
+  padding: 8px 4px;
   border: 1px solid #ebedf0;
   border-radius: 10px;
   background: #fff;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   cursor: pointer;
   color: #323233;
+  font-size: 11px;
 }
 
-.rating-btn span {
-  font-size: 10px;
-  color: #969799;
-  text-align: center;
+.rating-btn .stars {
+  color: #ff976a;
+  font-weight: 700;
 }
 
 .rating-btn.is-active {
   border-color: var(--dz-primary);
   background: #fff4ef;
   color: var(--dz-primary);
+}
+
+.rating-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #646566;
 }
 
 .tag-grid {
@@ -229,7 +268,7 @@ async function onSubmit() {
 }
 
 .tag-chip {
-  padding: 5px 12px;
+  padding: 5px 11px;
   border: 1px solid #ebedf0;
   border-radius: 999px;
   background: #fff;
@@ -238,8 +277,14 @@ async function onSubmit() {
   cursor: pointer;
 }
 
+.tag-chip.is-negative {
+  border-style: dashed;
+  color: #646566;
+}
+
 .tag-chip.is-active {
   border-color: var(--dz-primary);
+  border-style: solid;
   background: #fff4ef;
   color: var(--dz-primary);
   font-weight: 600;
@@ -273,6 +318,23 @@ async function onSubmit() {
   margin-top: 6px;
   font-size: 12px;
   color: #646566;
+}
+
+.absent-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #cf1322;
+  cursor: pointer;
+}
+
+.absent-tip {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #969799;
 }
 
 .comment-box {

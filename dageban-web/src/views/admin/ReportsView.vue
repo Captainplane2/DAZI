@@ -254,13 +254,16 @@ onMounted(() => load(1))
         </div>
 
         <div class="ctx-block chat-evidence">
-          <h4>关联组局完整聊天与位置记录（共 {{ context.messages?.length || 0 }} 条，按 ID 升序）</h4>
+          <h4>关联组局完整聊天与位置记录（共 {{ context.messages?.length || 0 }} 条，按 ID 升序，含已撤回原文）</h4>
           <div v-if="!context.messages?.length" class="empty">该局暂无聊天记录</div>
           <ul v-else class="evidence-messages" data-testid="evidence-messages">
-            <li v-for="m in context.messages" :key="m.id" class="ev-msg">
+            <li v-for="m in context.messages" :key="m.id" class="ev-msg" :class="{ 'is-recalled': Boolean(m.recalled) }">
               <div class="ev-top">
                 <strong>{{ m.senderNickname || `用户 #${m.senderId}` }}</strong>
                 <span class="ev-role">{{ ROLE_LABELS[m.roleTag] || m.roleTag }}</span>
+                <span v-if="Boolean(m.recalled)" class="ev-recalled-tag" data-testid="evidence-recalled-badge">
+                  已撤回{{ m.recalledBy ? `（操作人 #${m.recalledBy}${m.recalledAt ? ` · ${formatDateTime(m.recalledAt)}` : ''}）` : '' }}
+                </span>
                 <span class="ev-time">#{{ m.id }} · {{ formatDateTime(m.createdAt) }}</span>
               </div>
               <div v-if="m.msgType === 1" class="ev-body">{{ m.content }}</div>
@@ -282,7 +285,7 @@ onMounted(() => load(1))
           <div class="radio-row">
             <label>
               <input v-model.number="decision.status" type="radio" :value="1" data-testid="decision-approve" />
-              <span>核实成立（扣责任方 15 信用分）</span>
+              <span>核实成立（扣责任方 15 信誉分）</span>
             </label>
             <label>
               <input v-model.number="decision.status" type="radio" :value="2" data-testid="decision-reject" />
@@ -292,7 +295,7 @@ onMounted(() => load(1))
 
           <label v-if="canCheckWrongNoShow" class="wrong-noshow-row">
             <input v-model="decision.wrongNoShow" type="checkbox" data-testid="decision-wrong-noshow" />
-            <span>确认属局主误标举报人爽约（同步恢复举报人出勤为已到场并退还被扣信用分，最多 10 分）</span>
+            <span>确认属局主误标举报人爽约（同步恢复举报人出勤为已到场并退还被扣信誉分，最多 10 分）</span>
           </label>
 
           <textarea
@@ -555,6 +558,20 @@ onMounted(() => load(1))
   background: #fff;
   border: 1px solid #ebedf0;
   font-size: 13px;
+}
+
+.ev-msg.is-recalled {
+  background: #fff8f8;
+  border-color: #ffccc7;
+}
+
+.ev-recalled-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fff1f0;
+  color: #cf1322;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .ev-top {

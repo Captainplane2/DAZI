@@ -44,13 +44,13 @@ async function markMember(member, status) {
   if (!gathering.value || !isInitiator.value) return
   if (status === 2) {
     if (!phaseInfo.value.canMarkNoShow) {
-      showToast('开场 0～15 分钟缓冲期内锁定爽约标记，避免误伤轻微迟到同学')
+      showToast('开场前签到期仅支持标记「已到场」，开场后才可标记爽约')
       return
     }
     try {
       await showConfirmDialog({
         title: '确认标记爽约',
-        message: `确认将「${member.nickname}」标记为爽约吗？\n提交后将扣除对方 10 信用分并锁定状态，不可重复修改。`,
+        message: `确认将「${member.nickname}」标记为爽约吗？\n出勤窗关闭前随时可修改为已到场；信誉扣减将统一延后至活动结束满 24 小时清算。`,
         confirmButtonText: '确认爽约',
         cancelButtonText: '取消'
       })
@@ -65,11 +65,10 @@ async function markMember(member, status) {
       [{ userId: member.userId, attendanceStatus: status }],
       { silent: true }
     )
-    showSuccessToast(status === 1 ? `已标记「${member.nickname}」到场` : `已标记「${member.nickname}」爽约`)
+    showSuccessToast(status === 1 ? `已更新「${member.nickname}」为已到场` : `已更新「${member.nickname}」为爽约（窗内可修改）`)
   } catch (err) {
     if (err.code === ErrorCode.INVALID_STATE || err.code === ErrorCode.TIME_WINDOW) {
       showToast(err.message)
-      // 状态冲突或跨窗时刷新最新详情，不重放写操作
       await load()
     } else if (err.code !== ErrorCode.UNAUTHORIZED && err.code !== ErrorCode.BANNED) {
       showToast(err.message)
@@ -123,23 +122,29 @@ onBeforeUnmount(() => {
     <template v-else>
       <section class="summary-card">
         <h3>{{ gathering.title }}</h3>
-        <p class="time-line">{{ formatTimeRange(gathering.startTime, gathering.endTime) }}</p>
+        <p class="time-line">
+          {{ formatTimeRange(gathering.startTime, gathering.endTime) }} · 对称出勤窗：开场前后各 {{ gathering.attendanceWindowMinutes }} 分钟
+        </p>
         <div class="phase-banner" :class="`is-${phaseInfo.phase}`" data-testid="attendance-phase">
-          <template v-if="phaseInfo.phase === 'buffer'">
-            <strong>集合缓冲期（0～15 分钟）</strong>
-            <span>当前仅可标记「已到场」；「爽约」按钮将于 {{ formatCountdown(phaseInfo.unlockNoShowMs) }} 后解锁，防止误伤轻微迟到同学。</span>
+          <template v-if="phaseInfo.phase === 'pre_start'">
+            <strong>开场前签到期（提前 {{ gathering.attendanceWindowMinutes }} 分钟开放）</strong>
+            <span>当前仅可标记「已到场」；「爽约」按钮将于开场时（{{ formatCountdown(phaseInfo.unlockNoShowMs) }}后）解锁。</span>
+          </template>
+          <template v-else-if="phaseInfo.phase === 'waiting_min'">
+            <strong>尚未达到最低成局人数</strong>
+            <span>当前人数未满 {{ gathering.minPeople }} 人，达标后即可提前签到。</span>
           </template>
           <template v-else-if="phaseInfo.phase === 'window'">
-            <strong>出勤录入窗口开放中</strong>
-            <span>剩余 {{ formatCountdown(phaseInfo.remainingMs) }} 截止；超时未标记成员将由系统自动归档为「已到场」。</span>
+            <strong>出勤录入窗口开放中（可反复修改）</strong>
+            <span>剩余 {{ formatCountdown(phaseInfo.remainingMs) }} 截止；窗内提交不即时扣信誉分，迟到同学到达后可随时改回「已到场」，统一于完局 24h 清算。</span>
           </template>
           <template v-else-if="phaseInfo.phase === 'before'">
-            <strong>尚未到达开场时间</strong>
-            <span>距开场还有 {{ formatCountdown(phaseInfo.remainingMs) }}，开场后自动开启点名。</span>
+            <strong>尚未到达提前签到窗口</strong>
+            <span>距开场前 {{ gathering.attendanceWindowMinutes }} 分钟签到开放还有 {{ formatCountdown(phaseInfo.remainingMs) }}。</span>
           </template>
           <template v-else>
             <strong>出勤录入窗口已关闭</strong>
-            <span>当前不可再提交出勤记录，未确认成员由系统自动归档为「已到场」。</span>
+            <span>未标记成员已自动归档为「已到场」，信誉变动将于活动结束满 24 小时后统一清算。</span>
           </template>
         </div>
       </section>
@@ -176,34 +181,34 @@ onBeforeUnmount(() => {
               </van-tag>
             </div>
 
-            <div v-if="m.attendanceStatus === 0" class="member-actions">
+            <div v-if="phaseInfo.canMarkPresent" class="member-actions">
               <van-button
                 size="small"
                 round
                 type="success"
-                plain
+                :plain="m.attendanceStatus !== 1"
                 :disabled="!phaseInfo.canMarkPresent || submittingId !== null"
                 :loading="submittingId === m.userId"
                 :data-mark-present="m.userId"
                 @click="markMember(m, 1)"
               >
-                标记已到场
+                {{ m.attendanceStatus === 1 ? '已标到场' : '标记已到场' }}
               </van-button>
               <van-button
                 size="small"
                 round
                 type="danger"
-                plain
+                :plain="m.attendanceStatus !== 2"
                 :disabled="!phaseInfo.canMarkNoShow || submittingId !== null"
                 :loading="submittingId === m.userId"
                 :data-mark-noshow="m.userId"
                 @click="markMember(m, 2)"
               >
-                {{ phaseInfo.phase === 'buffer' ? '爽约（缓冲期锁定）' : '标记爽约 (-10分)' }}
+                {{ phaseInfo.phase === 'pre_start' ? '爽约（开场后解锁）' : m.attendanceStatus === 2 ? '已标爽约' : '标记爽约' }}
               </van-button>
             </div>
-            <div v-else-if="m.attendanceAt" class="locked-time">
-              已锁定 · {{ formatDateTime(m.attendanceAt) }}
+            <div v-if="m.attendanceAt" class="locked-time">
+              最近记录：{{ formatDateTime(m.attendanceAt) }}（{{ phaseInfo.canMarkPresent ? '出勤窗内可随时修改' : '已归档' }}）
             </div>
           </li>
         </ul>
@@ -255,7 +260,7 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-.phase-banner.is-buffer {
+.phase-banner.is-pre_start {
   background: #fff7e6;
   color: #ad6800;
 }
@@ -266,6 +271,7 @@ onBeforeUnmount(() => {
 }
 
 .phase-banner.is-before,
+.phase-banner.is-waiting_min,
 .phase-banner.is-closed {
   background: #f2f3f5;
   color: #646566;

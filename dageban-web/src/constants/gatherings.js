@@ -1,9 +1,9 @@
-/** 组局业务常量与格式化工具（与 Issue #1 及后端 PublishRequest/GatheringView 对齐） */
+/** 组局业务常量与格式化工具（与 Issue #1 §7.5、#15 及后端 PublishRequest/GatheringView 对齐） */
 export const CATEGORIES = Object.freeze([
-  { value: '约饭', label: '约饭', icon: '🍜', defaultAttendance: 30 },
-  { value: '自习', label: '自习', icon: '📚', defaultAttendance: 30 },
-  { value: '运动', label: '运动', icon: '🏀', defaultAttendance: 60 },
-  { value: '桌游', label: '桌游', icon: '🎲', defaultAttendance: 60 },
+  { value: '约饭', label: '约饭', icon: '🍜', defaultAttendance: 15 },
+  { value: '自习', label: '自习', icon: '📚', defaultAttendance: 15 },
+  { value: '运动', label: '运动', icon: '🏀', defaultAttendance: 30 },
+  { value: '桌游', label: '桌游', icon: '🎲', defaultAttendance: 30 },
   { value: '出游', label: '出游', icon: '🏞️', defaultAttendance: 90 },
   { value: '其他', label: '其他', icon: '✨', defaultAttendance: 90 }
 ])

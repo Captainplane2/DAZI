@@ -1,14 +1,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showImagePreview, showToast } from 'vant'
+import { showConfirmDialog, showImagePreview, showSuccessToast, showToast } from 'vant'
 import 'vant/es/toast/style'
 import 'vant/es/image-preview/style'
-import { getChatMessages, uploadChatImage } from '@/api/chat'
+import 'vant/es/dialog/style'
+import { blockGatheringUser, getChatMessages, recallChatMessage, uploadChatImage } from '@/api/chat'
 import { getGatheringDetail } from '@/api/gathering'
 import { ErrorCode } from '@/api/errorCodes'
 import { formatDateTime, ROOM_STATUS } from '@/constants/gatherings'
-import { getSchoolCenter } from '@/constants/schools'
 import { createWsClient } from '@/utils/wsClient'
 import { compressImageFile } from '@/utils/imageCompress'
 import { resolveAssetUrl } from '@/platform/native'
@@ -36,11 +36,9 @@ const showLocationSheet = ref(false)
 const pickedLocation = ref({ poiId: '', locationName: '', address: '', lat: null, lng: null })
 const reportMsgShow = ref(false)
 const reportMsgTarget = ref(null)
-
-function reportMessage(msg) {
-  reportMsgTarget.value = msg
-  reportMsgShow.value = true
-}
+const guestHintInserted = ref(false)
+const nowMs = ref(Date.now())
+let ticker = null
 
 const listEl = ref(null)
 const fileInputEl = ref(null)
@@ -52,7 +50,63 @@ const ROLE_TAG_META = Object.freeze({
   3: { label: '咨询中', type: 'warning' }
 })
 
+const isInitiator = computed(() => Boolean(gathering.value && auth.profile && gathering.value.initiatorId === auth.profile.id))
+const isMember = computed(() =>
+  Boolean(gathering.value && auth.profile && (gathering.value.members || []).some((m) => m.userId === auth.profile.id))
+)
+const isGuest = computed(() => Boolean(gathering.value && !isMember.value && !isInitiator.value))
 const canSend = computed(() => !lockedReason.value && !readonlyNotice.value && connected.value)
+const maxTextLength = computed(() => (isGuest.value ? 200 : 1000))
+
+/** 计算开局前后分隔线应插入的位置（按 gathering.startTime 精确锚定，刷新与分页不丢失） */
+const startDividerAfterIndex = computed(() => {
+  if (!gathering.value?.startTime || gathering.value.status < 3 || messages.value.length === 0) return -1
+  const startMs = new Date(gathering.value.startTime).getTime()
+  if (Number.isNaN(startMs)) return -1
+  let lastBefore = -1
+  for (let i = 0; i < messages.value.length; i++) {
+    const m = messages.value[i]
+    if (!m.createdAt) continue
+    const t = new Date(m.createdAt).getTime()
+    if (!Number.isNaN(t) && t < startMs) lastBefore = i
+  }
+  return lastBefore
+})
+
+function reportMessage(msg) {
+  reportMsgTarget.value = msg
+  reportMsgShow.value = true
+}
+
+function canRecallMessage(msg) {
+  if (readonlyNotice.value || lockedReason.value) return false
+  if (!msg || msg.id == null || msg.recalled || msg.msgType === 4) return false
+  if (isInitiator.value) return true
+  if (msg.senderId !== auth.profile?.id) return false
+  if (!msg.createdAt) return true
+  const createdMs = new Date(msg.createdAt).getTime()
+  if (Number.isNaN(createdMs)) return true
+  return nowMs.value - createdMs <= 2 * 60 * 1000
+}
+
+function canBlockSender(msg) {
+  if (!isInitiator.value || readonlyNotice.value || lockedReason.value) return false
+  if (!msg || msg.msgType === 4 || !msg.senderId || msg.senderId === auth.profile?.id) return false
+  // 已报名成员仅允许开场前移出，访客（roleTag=3）在未结束前均可拉黑
+  const targetIsMember = (gathering.value?.members || []).some((m) => m.userId === msg.senderId)
+  if (targetIsMember) {
+    return [1, 2].includes(gathering.value?.status) && new Date(gathering.value.startTime).getTime() > nowMs.value
+  }
+  return true
+}
+
+function recalledText(msg) {
+  if (msg.recalledByInitiator && msg.senderId !== gathering.value?.initiatorId) {
+    return '发起人撤回了一条消息'
+  }
+  const who = msg.senderId === auth.profile?.id ? '你' : msg.senderNickname || '成员'
+  return `${who} 撤回了一条消息`
+}
 
 function makeClientMsgId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -70,6 +124,39 @@ function mergeMessages(incoming, { prepend = false } = {}) {
   }
 }
 
+function applyRecall(payload) {
+  const targetId = Number(payload?.messageId)
+  if (!targetId) return
+  messages.value = messages.value.map((m) =>
+    Number(m.id) === targetId
+      ? {
+          ...m,
+          recalled: true,
+          recalledByInitiator: Boolean(payload.recalledByInitiator),
+          content: null,
+          extra: null
+        }
+      : m
+  )
+}
+
+function appendGuestFirstHintIfNeeded() {
+  if (!isGuest.value || guestHintInserted.value) return
+  guestHintInserted.value = true
+  messages.value = [
+    ...messages.value,
+    {
+      id: null,
+      localKey: `guest-hint-${Date.now()}`,
+      msgType: 4,
+      roleTag: 4,
+      isGuestHint: true,
+      content: '您在加入组局前最多只能发送 5 条消息',
+      createdAt: ''
+    }
+  ]
+}
+
 async function scrollToBottom() {
   await nextTick()
   if (listEl.value) {
@@ -78,6 +165,7 @@ async function scrollToBottom() {
 }
 
 function lockMessageFor(reason) {
+  if (reason === 'BLOCKED') return '你已被发起人移出并禁止再进入本局聊天室'
   if (reason === 'FULL') return '组局已满员，聊天室已切换为仅正式成员可见'
   if (reason === 'ONGOING') return '组局已开始，聊天室已切换为仅正式成员可见'
   if (reason === 'READONLY') return '聊天室已转为只读模式'
@@ -136,7 +224,12 @@ function connectSocket() {
       if (!frame) return
       if (frame.type === 'MESSAGE' && frame.data) {
         mergeMessages([frame.data])
+        if (frame.data.senderId === auth.profile?.id && frame.data.roleTag === 3) {
+          appendGuestFirstHintIfNeeded()
+        }
         await scrollToBottom()
+      } else if (frame.type === 'RECALL' && frame.data) {
+        applyRecall(frame.data)
       } else if (frame.type === 'SYSTEM') {
         const content = frame.data?.content ?? frame.content ?? ''
         if (content) {
@@ -178,8 +271,8 @@ function connectSocket() {
 function sendText() {
   const content = textInput.value.trim()
   if (!content || !canSend.value) return
-  if (content.length > 1000) {
-    showToast('单条消息最多 1000 字')
+  if ([...content].length > maxTextLength.value) {
+    showToast(isGuest.value ? '咨询访客单条消息最多 200 字' : '单条消息最多 1000 字')
     return
   }
   const ok = wsClient?.send({ type: 'TEXT', content, clientMsgId: makeClientMsgId() })
@@ -187,8 +280,53 @@ function sendText() {
   else showToast('连接尚未就绪，请稍后重试')
 }
 
+async function onRecall(msg) {
+  try {
+    await showConfirmDialog({
+      title: '撤回消息',
+      message: isInitiator.value && msg.senderId !== auth.profile?.id
+        ? `确认以发起人身份撤回「${msg.senderNickname}」的这条消息吗？`
+        : '确认撤回这条消息吗？（注：撤回后仅对群内隐藏原文，举报取证后台仍留存记录）',
+      confirmButtonText: '确认撤回',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await recallChatMessage(gatheringId.value, msg.id, { silent: true })
+    applyRecall({ messageId: msg.id, recalledByInitiator: isInitiator.value })
+    showSuccessToast('消息已撤回')
+  } catch (err) {
+    if (err.code !== ErrorCode.UNAUTHORIZED && err.code !== ErrorCode.BANNED) {
+      showToast(err.message || '撤回失败')
+    }
+  }
+}
+
+async function onBlockUser(msg) {
+  try {
+    await showConfirmDialog({
+      title: '本局拉黑并移出',
+      message: `确认将「${msg.senderNickname}」移出本局聊天室并禁止其再进群或报名本局吗？\n（仅对本局生效；如对方已报名，开场前移出不会扣除对方信誉。）`,
+      confirmButtonText: '确认拉黑',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  try {
+    await blockGatheringUser(gatheringId.value, msg.senderId, { silent: true })
+    showSuccessToast(`已将「${msg.senderNickname}」拉黑并移出本局`)
+  } catch (err) {
+    if (err.code !== ErrorCode.UNAUTHORIZED && err.code !== ErrorCode.BANNED) {
+      showToast(err.message || '操作失败')
+    }
+  }
+}
+
 function triggerImagePick() {
-  if (!canSend.value || uploading.value) return
+  if (!canSend.value || uploading.value || isGuest.value) return
   fileInputEl.value?.click()
 }
 
@@ -214,7 +352,7 @@ async function onImageSelected(event) {
 }
 
 function openLocationPicker() {
-  if (!canSend.value) return
+  if (!canSend.value || isGuest.value) return
   pickedLocation.value = { poiId: '', locationName: '', address: '', lat: null, lng: null }
   showLocationSheet.value = true
 }
@@ -222,14 +360,10 @@ function openLocationPicker() {
 function sendPickedLocation() {
   const loc = pickedLocation.value
   const name = (loc.locationName || '').trim()
-  if (!name) {
-    showToast('请先选择或填写位置名称')
+  if (!name || loc.lat == null || loc.lng == null) {
+    showToast('请先开启定位权限并在地图上选择具体位置')
     return
   }
-  const fallbackCenter = getSchoolCenter(auth.profile?.schoolCode)
-  const lat = loc.lat != null ? Number(loc.lat) : fallbackCenter.lat
-  const lng = loc.lng != null ? Number(loc.lng) : fallbackCenter.lng
-  // 严格满足后端 ChatService.java extra 恰好 5 个非空键的校验
   const ok = wsClient?.send({
     type: 'LOCATION',
     content: name,
@@ -237,8 +371,8 @@ function sendPickedLocation() {
       poiId: String(loc.poiId || ''),
       name,
       address: String((loc.address || '').trim()),
-      lat,
-      lng
+      lat: Number(loc.lat),
+      lng: Number(loc.lng)
     },
     clientMsgId: makeClientMsgId()
   })
@@ -253,6 +387,7 @@ async function init() {
   loading.value = true
   lockedReason.value = ''
   readonlyNotice.value = ''
+  guestHintInserted.value = false
   try {
     gathering.value = await getGatheringDetail(gatheringId.value, { silent: true })
     if (gathering.value?.roomStatus === 3 || gathering.value?.status === 5) {
@@ -276,8 +411,16 @@ async function init() {
   }
 }
 
-onMounted(init)
-onBeforeUnmount(() => wsClient?.stop())
+onMounted(() => {
+  init()
+  ticker = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 5000)
+})
+onBeforeUnmount(() => {
+  wsClient?.stop()
+  if (ticker) clearInterval(ticker)
+})
 </script>
 
 <template>
@@ -309,9 +452,12 @@ onBeforeUnmount(() => wsClient?.stop())
 
         <div v-if="messages.length === 0" class="empty-chat">暂无消息，打个招呼约好集合细节吧～</div>
 
-        <template v-for="msg in messages" :key="msg.id ?? msg.localKey">
-          <div v-if="msg.msgType === 4" class="sys-row" data-testid="system-message">
+        <template v-for="(msg, idx) in messages" :key="msg.id ?? msg.localKey">
+          <div v-if="msg.msgType === 4" class="sys-row" :data-testid="msg.isGuestHint ? 'guest-limit-hint' : 'system-message'">
             <span>{{ msg.content }}</span>
+          </div>
+          <div v-else-if="msg.recalled" class="sys-row" data-testid="recalled-message">
+            <span>{{ recalledText(msg) }}</span>
           </div>
           <div
             v-else
@@ -339,6 +485,24 @@ onBeforeUnmount(() => wsClient?.stop())
                 </van-tag>
                 <span class="msg-time">{{ formatDateTime(msg.createdAt) }}</span>
                 <button
+                  v-if="canRecallMessage(msg)"
+                  type="button"
+                  class="msg-op-btn"
+                  :data-recall-msg="msg.id"
+                  @click="onRecall(msg)"
+                >
+                  撤回
+                </button>
+                <button
+                  v-if="canBlockSender(msg)"
+                  type="button"
+                  class="msg-op-btn is-danger"
+                  :data-block-user="msg.senderId"
+                  @click="onBlockUser(msg)"
+                >
+                  拉黑
+                </button>
+                <button
                   v-if="msg.id != null && msg.senderId !== auth.profile?.id"
                   type="button"
                   class="msg-report-btn"
@@ -361,6 +525,10 @@ onBeforeUnmount(() => wsClient?.stop())
               </div>
             </div>
           </div>
+
+          <div v-if="idx === startDividerAfterIndex" class="start-divider" data-testid="chat-start-divider">
+            <span>以上为开局前咨询记录 · 活动已开始，仅局内成员可见</span>
+          </div>
         </template>
       </div>
 
@@ -368,19 +536,35 @@ onBeforeUnmount(() => wsClient?.stop())
 
       <footer class="composer" data-testid="chat-composer">
         <input ref="fileInputEl" type="file" accept="image/jpeg,image/png,image/*" class="hidden-file" @change="onImageSelected" />
-        <button type="button" class="tool-btn" :disabled="!canSend || uploading" title="发送图片" data-testid="send-image-btn" @click="triggerImagePick">
+        <button
+          v-if="!isGuest"
+          type="button"
+          class="tool-btn"
+          :disabled="!canSend || uploading"
+          title="发送图片"
+          data-testid="send-image-btn"
+          @click="triggerImagePick"
+        >
           {{ uploading ? '…' : '🖼️' }}
         </button>
-        <button type="button" class="tool-btn" :disabled="!canSend" title="发送位置" data-testid="send-location-btn" @click="openLocationPicker">
+        <button
+          v-if="!isGuest"
+          type="button"
+          class="tool-btn"
+          :disabled="!canSend"
+          title="发送位置"
+          data-testid="send-location-btn"
+          @click="openLocationPicker"
+        >
           📍
         </button>
         <input
           v-model="textInput"
           type="text"
           class="text-input"
-          maxlength="1000"
+          :maxlength="maxTextLength"
           :disabled="!canSend"
-          :placeholder="readonlyNotice ? '聊天室已只读' : '说点什么…'"
+          :placeholder="readonlyNotice ? '聊天室已只读' : isGuest ? '咨询中（仅纯文字，最多 200 字）' : '说点什么…'"
           data-testid="chat-input"
           @keyup.enter="sendText"
         />
@@ -505,6 +689,27 @@ onBeforeUnmount(() => wsClient?.stop())
   font-size: 11px;
 }
 
+.start-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 11px;
+  color: #969799;
+}
+
+.start-divider::before,
+.start-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #dcdee0;
+}
+
+.start-divider span {
+  white-space: nowrap;
+}
+
 .msg-row {
   display: flex;
   align-items: flex-start;
@@ -541,6 +746,7 @@ onBeforeUnmount(() => wsClient?.stop())
   font-weight: 500;
 }
 
+.msg-op-btn,
 .msg-report-btn {
   padding: 0;
   border: none;
@@ -550,6 +756,11 @@ onBeforeUnmount(() => wsClient?.stop())
   cursor: pointer;
 }
 
+.msg-op-btn:hover {
+  color: var(--dz-primary);
+}
+
+.msg-op-btn.is-danger:hover,
 .msg-report-btn:hover {
   color: #ee0a24;
 }

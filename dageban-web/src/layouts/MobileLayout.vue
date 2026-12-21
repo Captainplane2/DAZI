@@ -8,6 +8,8 @@ import DesktopDownloadPanel from '@/components/DesktopDownloadPanel.vue'
 import DesktopPhoneShowcase from '@/components/DesktopPhoneShowcase.vue'
 import NotifyBanner from '@/components/NotifyBanner.vue'
 import AppGuideBanner from '@/components/AppGuideBanner.vue'
+import PrivacyConsentModal from '@/components/PrivacyConsentModal.vue'
+import { consentReady, hasConsent } from '@/platform/consent'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,8 +36,10 @@ notifications.setOnKicked(() => {
   router.replace({ name: 'login' }).catch(() => {})
 })
 
+const canConnectRealtime = computed(() => isStudent.value && (!consentReady.value || hasConsent.value))
+
 watch(
-  isStudent,
+  canConnectRealtime,
   (active) => {
     if (active) notifications.connect()
     else notifications.reset()
@@ -89,6 +93,7 @@ function goBack() {
     <aside v-if="isDesktop" class="desktop-aside" data-testid="desktop-aside">
       <DesktopDownloadPanel />
     </aside>
+    <PrivacyConsentModal />
   </div>
 </template>
 
