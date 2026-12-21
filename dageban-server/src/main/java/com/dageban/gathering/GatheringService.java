@@ -3,7 +3,12 @@ package com.dageban.gathering;
 import com.dageban.auth.UserMapper.Account;
 import com.dageban.credit.CreditService;
 import com.dageban.credit.CreditService.Reason;
+import com.dageban.chat.ChatLimits;
+import com.dageban.credit.Reputation;
+import com.dageban.social.FeedbackService;
 import com.dageban.gathering.GatheringController.AttendanceItem;
+import com.dageban.gathering.RecommendationService;
+import com.dageban.gathering.Tags;
 import com.dageban.common.BusinessException;
 import com.dageban.common.Page;
 import org.springframework.stereotype.Service;
@@ -29,17 +34,28 @@ public class GatheringService {
 
     private final Clock clock;
     private final SensitiveWords sensitiveWords;
+    private final Tags tags;
 
     private final com.dageban.verify.Notifications notices;
     private final ApplicationEventPublisher events;
 
     private final CreditService credit;
     private final TransactionTemplate transactions;
+    private final ChatLimits chatLimits;
+    private final Reputation reputation;
+    private final FeedbackService feedback;
+    private final RecommendationService recommendations;
 
     GatheringService(GatheringMapper mapper, Clock clock, SensitiveWords sensitiveWords, CreditService credit,
                      com.dageban.verify.Notifications notices, ApplicationEventPublisher events,
-                     TransactionTemplate transactions) {
+                     TransactionTemplate transactions, ChatLimits chatLimits, Reputation reputation,
+                     FeedbackService feedback, RecommendationService recommendations, Tags tags) {
         this.transactions = transactions;
+        this.chatLimits = chatLimits;
+        this.reputation = reputation;
+        this.feedback = feedback;
+        this.recommendations = recommendations;
+        this.tags = tags;
         this.credit = credit;
         this.notices = notices;
         this.events = events;
@@ -68,8 +84,12 @@ public class GatheringService {
         Point point = Point.resolve(account.schoolCode(), request.lat(), request.lng());
         // 对同一发起人串行检查额度，防止并发发布同时通过上限校验。
         var publisher = mapper.lockPublisher(account.id());
-        sensitiveWords.requireClean(request.title(), request.description());
         LocalDateTime now = LocalDateTime.now(clock);
+        if (publisher.frozenUntil() != null && !publisher.frozenUntil().isAfter(now)) {
+            credit.recover(account.id(), now);
+            publisher = mapper.lockPublisher(account.id());
+        }
+        sensitiveWords.requireClean(request.title(), request.description());
         if (!request.startTime().isAfter(now) || !request.endTime().isAfter(request.startTime())) {
             throw new BusinessException(VALIDATION, "开场须晚于当前时间，结束须晚于开场");
         }
@@ -83,7 +103,8 @@ public class GatheringService {
         if (mapper.activeCount(account.id()) >= (publisher.verifyLevel() == 2 ? 3 : 1)) {
             throw new BusinessException(LIMIT_EXCEEDED);
         }
-        mapper.insert(account.id(), account.schoolCode(), request, point);
+        mapper.insert(account.id(), account.schoolCode(), request, point,
+                tags.presets(request.presetTags()), tags.custom(request.customTags()));
         long id = mapper.insertedId();
         mapper.addHost(id, account.id());
         mapper.openRoom(id);
@@ -98,7 +119,12 @@ public class GatheringService {
         var user = mapper.lockPublisher(account.id());
         if (gathering == null) throw new BusinessException(NOT_FOUND);
         if (gathering.schoolScope == 1 && !gathering.initiatorSchool.equals(account.schoolCode())) throw new BusinessException(FORBIDDEN);
+        chatLimits.requireJoin(id, account.id());
         LocalDateTime now = LocalDateTime.now(clock);
+        if (user.frozenUntil() != null && !user.frozenUntil().isAfter(now)) {
+            credit.recover(account.id(), now);
+            user = mapper.lockPublisher(account.id());
+        }
         if (user.frozenUntil() != null && user.frozenUntil().isAfter(now)) throw new BusinessException(CREDIT_RESTRICTED);
         if (gathering.genderLimit != 0) {
             if (user.verifyLevel() < 2) throw new BusinessException(LEVEL_REQUIRED);
@@ -139,6 +165,7 @@ public class GatheringService {
         if (gathering.status == 2) mapper.setRoom(id, 1, null);
         var members = mapper.activeMembers(id);
         events.publishEvent(new RoomChanged(id, "有成员退出", Set.copyOf(members)));
+        chatLimits.recordQuit(account.id());
         return detail(account, id);
     }
 
@@ -168,24 +195,28 @@ public class GatheringService {
             if (marks.put(item.userId(), item.attendanceStatus()) != null) throw new BusinessException(VALIDATION);
         }
         var now = LocalDateTime.now(clock);
+        if (marks.values().stream().anyMatch(status -> status != 1 && status != 2)) {
+            throw new BusinessException(VALIDATION);
+        }
         var start = gathering.startTime;
-        if (now.isBefore(start) || !now.isBefore(start.plusMinutes(gathering.attendanceWindowMinutes))
-                || (marks.containsValue(2) && now.isBefore(start.plusMinutes(15)))) {
+        var deadline = start.plusMinutes(gathering.attendanceWindowMinutes);
+        var windowEnd = deadline.isBefore(gathering.endTime) ? deadline : gathering.endTime;
+        if (now.isBefore(start.minusMinutes(gathering.attendanceWindowMinutes)) || !now.isBefore(windowEnd)) {
             throw new BusinessException(TIME_WINDOW);
         }
-        if (gathering.status != 3 || !now.isBefore(gathering.endTime)) throw new BusinessException(INVALID_STATE);
+        if (now.isBefore(start) && marks.containsValue(2)) throw new BusinessException(TIME_WINDOW);
+        if (now.isBefore(start) && gathering.currentPeople < gathering.minPeople) throw new BusinessException(INVALID_STATE);
+        if (!now.isBefore(start) && gathering.status != 3) throw new BusinessException(INVALID_STATE);
+        if (now.isAfter(start) && !now.isBefore(gathering.endTime)) throw new BusinessException(INVALID_STATE);
         if (!mapper.activeMembers(id).containsAll(marks.keySet())) throw new BusinessException(FORBIDDEN);
         for (var mark : marks.entrySet()) {
             if (mapper.markAttendance(id, mark.getKey(), mark.getValue(), now) != 1) throw new BusinessException(INVALID_STATE);
         }
-        // 整批点名成功后才按用户编号递增扣分。
-        marks.forEach((userId, status) -> {
-            if (status == 2) credit.change(userId, id, Reason.NO_SHOW, -10, now);
-        });
         return detail(account, id);
     }
 
     private void notifyMembers(long id, String title, boolean full) {
+        if (!full) mapper.clearAttendance(id);
         String text = full ? "组局已满员" : "组局已取消";
         var members = mapper.activeMembers(id);
         for (long userId : members) {
@@ -203,6 +234,9 @@ public class GatheringService {
     @Scheduled(fixedDelayString = "${gathering.scan-delay-ms:60000}")
     public void scanStatuses() {
         LocalDateTime now = LocalDateTime.now(clock);
+        for (long userId : credit.expired(now)) {
+            transactions.executeWithoutResult(tx -> credit.recover(userId, now));
+        }
         // 候选查询不加锁，每局单独提交，避免持有上一局的用户锁再锁下一局。
         for (long id : mapper.dueIds(now)) {
             transactions.executeWithoutResult(tx -> scanGathering(id, now));
@@ -236,12 +270,23 @@ public class GatheringService {
             if (mapper.makeRoomReadOnly(id, now) > 0) roomChanged(id, "聊天室已转为只读");
         }
         // 短局可能先结束再到点名截止时间，补扫时也要归档。
-        if ((status == 3 || status == 4) && !now.isBefore(gathering.startTime.plusMinutes(gathering.attendanceWindowMinutes))) {
-            mapper.archiveAttendance(id, now);
+        var attendanceDeadline = gathering.startTime.plusMinutes(gathering.attendanceWindowMinutes);
+        if (attendanceDeadline.isAfter(gathering.endTime)) attendanceDeadline = gathering.endTime;
+        if ((status == 3 || status == 4) && !now.isBefore(attendanceDeadline)) {
+            mapper.archiveAttendance(id, attendanceDeadline);
         }
-        if (status == 4 && !now.isBefore(gathering.endTime.plusHours(48)) && mapper.claimSettlement(id, now) == 1) {
-            for (long userId : mapper.eligibleAttendees(id)) {
-                credit.change(userId, id, Reason.COMPLETE, 2, now);
+        if (status == 4 && !now.isBefore(gathering.endTime.plusHours(24)) && mapper.claimSettlement(id, now) == 1) {
+            var members = mapper.settlement(id);
+            for (var member : members) {
+                int votes = member.absentVotes();
+                boolean majority = members.size() >= 3 && votes >= 2 && 2 * votes > members.size() - 1;
+                if (member.attendance() == 2 || (majority && !member.restored())) {
+                    if (mapper.penalizeNoShow(id, member.userId()) == 1) {
+                        credit.change(member.userId(), id, Reason.NO_SHOW, -10, now);
+                    }
+                } else if (member.attendance() == 1) {
+                    credit.reward(member.userId(), id, !member.reported(), member.goodReviews(), now);
+                }
             }
         }
     }
@@ -254,6 +299,10 @@ public class GatheringService {
             throw new BusinessException(FORBIDDEN);
         }
         view.members = mapper.members(List.of(id), account.id());
+        view.presetTags = Tags.read(view.presetTagsJson);
+        view.customTags = Tags.read(view.customTagsJson);
+        view.creditLevel = reputation.level(view.initiatorId, view.initiatorScore);
+        view.feedbackSummary = feedback.summary(id, account.id());
         return view;
     }
 
@@ -280,13 +329,15 @@ public class GatheringService {
     public Page<GatheringView> square(Account account, int page, int size, String category, int schoolScope,
                                       String sort, BigDecimal lat, BigDecimal lng) {
         if (schoolScope != 1 && schoolScope != 2) throw new BusinessException(VALIDATION, "schoolScope 须为 1 或 2");
-        if (!sort.equals("startTime") && !sort.equals("distance")) throw new BusinessException(VALIDATION, "排序方式不正确");
+        if (!sort.equals("startTime") && !sort.equals("distance") && !sort.equals("recommend")) throw new BusinessException(VALIDATION, "排序方式不正确");
         Point origin = Point.resolve(account.schoolCode(), lat, lng);
         if (origin.lat.abs().compareTo(BigDecimal.valueOf(90)) > 0 || origin.lng.abs().compareTo(BigDecimal.valueOf(180)) > 0) {
             throw new BusinessException(VALIDATION, "定位经纬度越界");
         }
-        return list(new Filter(null, account.schoolCode(), schoolScope, category, origin,
-                sort.equals("distance"), LocalDateTime.now(clock)), page, size);
+        var filter = new Filter(null, account.schoolCode(), schoolScope, category, origin,
+                sort.equals("distance"), LocalDateTime.now(clock));
+        if (sort.equals("recommend")) return recommendations.recommend(account, filter, page, size);
+        return list(filter, page, size);
     }
 
     @Transactional(readOnly = true)
@@ -298,9 +349,18 @@ public class GatheringService {
     private Page<GatheringView> list(Filter filter, int page, int size) {
         var records = mapper.page(filter, Page.offset(page, size), size);
         if (!records.isEmpty()) {
-            var members = mapper.members(records.stream().map(g -> g.id).toList(), filter.mineId()).stream()
+            var ids = records.stream().map(g -> g.id).toList();
+            var members = mapper.members(ids, filter.mineId()).stream()
                     .collect(Collectors.groupingBy(GatheringView.Member::gatheringId));
-            for (var view : records) view.members = members.getOrDefault(view.id, List.of());
+            var scores = mapper.scores(ids).stream().collect(Collectors.toMap(GatheringMapper.UserScore::id, GatheringMapper.UserScore::creditScore));
+            for (var view : records) {
+                view.members = members.getOrDefault(view.id, List.of());
+                view.presetTags = Tags.read(view.presetTagsJson);
+                view.customTags = Tags.read(view.customTagsJson);
+                view.initiatorScore = scores.getOrDefault(view.initiatorId, 80);
+                view.creditLevel = reputation.level(view.initiatorId, view.initiatorScore);
+                if (filter.mineId() != null) view.feedbackSummary = feedback.summary(view.id, filter.mineId());
+            }
         }
         return new Page<>(records, mapper.count(filter), page, size);
     }

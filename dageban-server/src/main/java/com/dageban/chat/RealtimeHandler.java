@@ -144,6 +144,20 @@ class RealtimeHandler extends TextWebSocketHandler {
     }
 
     @TransactionalEventListener
+    public void recalled(ChatService.Recalled event) {
+        broadcast(event.gatheringId(), Map.of("type", "RECALL", "data", event.data()));
+    }
+
+    @TransactionalEventListener
+    public void blocked(ChatService.Blocked event) {
+        for (var peer : sessions.values()) {
+            if (peer.gatheringId != null && peer.gatheringId == event.gatheringId() && peer.userId == event.userId()) {
+                peer.terminal("ROOM_LOCKED", "BLOCKED");
+            }
+        }
+    }
+
+    @TransactionalEventListener
     public void room(GatheringService.RoomChanged event) {
         for (var peer : sessions.values()) {
             if (peer.gatheringId != null && peer.gatheringId == event.gatheringId() && peer.allowed()

@@ -44,7 +44,7 @@ class CreditIT {
     static void config(DynamicPropertyRegistry registry) throws Exception {
         try (var c = DriverManager.getConnection(URL, System.getenv().getOrDefault("IT_DB_USERNAME", "root"), System.getenv().getOrDefault("IT_DB_PASSWORD", "")); var s = c.createStatement()) {
             s.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log", "report")) s.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
+            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log", "report", "review", "gathering_block", "gathering_feedback")) s.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
         }
         registry.add("spring.datasource.url", () -> URL.replaceFirst("/[^/?]+(?=\\?|$)", "/" + SCHEMA));
         registry.add("JWT_SECRET", () -> UUID.randomUUID().toString());
@@ -176,25 +176,35 @@ class CreditIT {
     }
 
     @Test
-    void tc09FreezeExpiresAfterSevenDaysAndCompletionBelowFortyDoesNotRefreeze() {
+    void tc09FreezeRecoversAfterThreeThenSevenDaysAndPositiveChangesNeverRefreeze() {
         String host = student("HNU"), guest = student("CSU");
         String guestEmail = profile(guest).required("email").asText();
         String hostEmail = profile(host).required("email").asText();
         String path = publish(host, 20);
-        for (int i = 0; i < 7; i++) {
+        for (int i = 1; i <= 7; i++) {
             req(POST, path + "/join", guest, Map.of(), 0);
             req(POST, path + "/quit", guest, null, 0);
+            if (i % 3 == 0) {
+                req(POST, path + "/join", guest, Map.of("force", true), 42901);
+                req(POST, path + "/cancel", host, null, 0);
+                now = now.plus(Duration.ofHours(1));
+                path = publish(host, 20);
+            }
         }
         assertEquals(45, profile(guest).required("creditScore").asInt());
         req(POST, path + "/join", guest, Map.of(), 0);
-        now = now.plus(Duration.ofMinutes(35));
+        now = now.plus(Duration.ofMinutes(20));
         awaitStatus(path, host, 3);
         var mark = Map.of("userId", profile(guest).required("id").asLong(), "attendanceStatus", 2);
         req(PUT, path + "/attendance", host, Map.of("items", List.of(mark)), 0);
-        assertEquals(35, profile(guest).required("creditScore").asInt());
-        assertEquals("NO_SHOW", logs(guest).required(0).required("reasonType").asText());
+        assertEquals(45, profile(guest).required("creditScore").asInt());
+        now = now.plus(Duration.ofHours(25));
+        String frozen = login(guestEmail);
+        await().untilAsserted(() -> assertEquals(35, profile(frozen).required("creditScore").asInt()));
+        assertEquals(1, profile(frozen).required("freezeCount").asInt());
+        assertEquals("NO_SHOW", logs(frozen).required(0).required("reasonType").asText());
 
-        now = now.plus(Duration.ofDays(7)).minusSeconds(1);
+        now = now.plus(Duration.ofDays(3)).minusSeconds(1);
         String recovered = login(guestEmail), owner = login(hostEmail);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(82, profile(owner).required("creditScore").asInt()));
         assertEquals(35, profile(recovered).required("creditScore").asInt());
@@ -207,21 +217,35 @@ class CreditIT {
         req(POST, another + "/join", recovered, force, 40304);
         req(POST, GATHERINGS, recovered, draft(180), 40304);
 
-        now = now.plus(Duration.ofHours(50)).minusSeconds(2);
+        assertEquals(50, profile(recovered).required("creditScore").asInt());
+        assertEquals("UNFREEZE_RECOVER", logs(recovered).at("/0/reasonType").asText());
+        assertEquals(15, logs(recovered).at("/0/changeVal").asInt());
+        now = now.plus(Duration.ofHours(26)).minusSeconds(2);
         String settled = login(guestEmail);
         awaitStatus(second, settled, 4);
-        assertEquals(35, profile(settled).required("creditScore").asInt());
+        assertEquals(50, profile(settled).required("creditScore").asInt());
         now = now.plusSeconds(1);
-        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(37, profile(settled).required("creditScore").asInt()));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(52, profile(settled).required("creditScore").asInt()));
         var entry = logs(settled).required(0);
         assertEquals("COMPLETE", entry.required("reasonType").asText());
         assertEquals(2, entry.required("changeVal").asInt());
-        assertEquals(37, entry.required("balanceAfter").asInt());
+        assertEquals(52, entry.required("balanceAfter").asInt());
         String third = publish(student("HNU"), 10);
-        req(POST, third + "/join", settled, force, 0);
-        now = now.plus(Duration.ofHours(1));
-        awaitStatus(third, settled, 3);
-        assertEquals(1, logs(settled).findValuesAsText("reasonType").stream().filter("COMPLETE"::equals).count());
+        for (int i = 0; i < 3; i++) {
+            req(POST, third + "/join", settled, force, 0);
+            req(POST, third + "/quit", settled, null, 0);
+        }
+        assertEquals(2, profile(settled).required("freezeCount").asInt());
+        now = now.plus(Duration.ofDays(7)).minusSeconds(1);
+        String again = login(guestEmail);
+        assertEquals(37, profile(again).required("creditScore").asInt());
+        String fourth = publish(student("HNU"), 10);
+        req(POST, fourth + "/join", again, force, 40304);
+        now = now.plusSeconds(1);
+        req(POST, fourth + "/join", again, force, 0);
+        assertEquals(50, profile(again).required("creditScore").asInt());
+        assertEquals(2, logs(again).findValuesAsText("reasonType").stream().filter("UNFREEZE_RECOVER"::equals).count());
+        assertEquals(1, logs(again).findValuesAsText("reasonType").stream().filter("COMPLETE"::equals).count());
     }
 
     @Test

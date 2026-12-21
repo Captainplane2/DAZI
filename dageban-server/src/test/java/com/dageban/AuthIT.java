@@ -27,6 +27,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -50,6 +51,7 @@ class AuthIT {
     static void config(DynamicPropertyRegistry registry) {
         String secret = UUID.randomUUID().toString();
         registry.add("JWT_SECRET", () -> secret);
+        registry.add("SITE_DOMAIN", () -> "campus.example");
         registry.add("ADMIN_EMAIL", () -> ADMIN);
         registry.add("ADMIN_PASSWORD", () -> PASSWORD);
     }
@@ -91,6 +93,37 @@ class AuthIT {
         assertEquals(code, json.required("code").asInt(), path);
         assertTrue(json.hasNonNull("message"));
         return json.required("data");
+    }
+
+    @Test
+    void mobilePreflightUsesExactOriginsAndDoesNotGrantAccess() {
+        for (String origin : List.of("https://localhost", "capacitor://localhost", "https://campus.example", "https://localhost.example")) {
+            for (String path : List.of(PROFILE, "/api/admin/users/1/status")) {
+                var response = http.exchange(path, OPTIONS, new HttpEntity<>(Map.of(), preflight(origin)), String.class);
+                if (origin.equals("https://localhost.example")) {
+                    assertTrue(response.getStatusCode().is4xxClientError());
+                    assertNull(response.getHeaders().getAccessControlAllowOrigin());
+                } else {
+                    assertTrue(response.getStatusCode().is2xxSuccessful());
+                    assertEquals(origin, response.getHeaders().getAccessControlAllowOrigin());
+                    assertTrue(response.getHeaders().getAccessControlAllowMethods().contains(PUT));
+                    assertTrue(response.getHeaders().getAccessControlAllowHeaders().stream().anyMatch(h -> h.equalsIgnoreCase("authorization")));
+                }
+            }
+        }
+        var headers = new HttpHeaders();
+        headers.setOrigin("https://localhost");
+        var response = http.exchange(PROFILE, GET, new HttpEntity<>(headers), JsonNode.class);
+        assertEquals(401, response.getStatusCode().value());
+        assertEquals("https://localhost", response.getHeaders().getAccessControlAllowOrigin());
+    }
+
+    private HttpHeaders preflight(String origin) {
+        var headers = new HttpHeaders();
+        headers.setOrigin(origin);
+        headers.setAccessControlRequestMethod(PUT);
+        headers.setAccessControlRequestHeaders(List.of("authorization", "content-type"));
+        return headers;
     }
 
     private String email(String domain) { return UUID.randomUUID() + "@" + domain; }
@@ -198,6 +231,18 @@ class AuthIT {
     void profileUpdatesAndPublicCardProtectPrivateFields() {
         String token = student();
         request(PUT, PROFILE, token, Map.of("nickname", "  "), 40001);
+        var catalog = request(GET, "/api/tags", token, null, 0);
+        assertEquals(7, catalog.required("maxPreset").asInt());
+        assertTrue(catalog.required("interests").toString().contains("羽毛球"));
+        request(PUT, PROFILE, token, Map.of("nickname", "甲", "presetTags", List.of("库外标签")), 40001);
+        request(PUT, PROFILE, token, Map.of("nickname", "甲", "customTags", List.of("甲", "乙", "丙")), 40001);
+        request(PUT, PROFILE, token, Map.of("nickname", "甲", "customTags", List.of("甲".repeat(13))), 40001);
+        request(PUT, PROFILE, token, Map.of("nickname", "甲", "presetTags", List.of("羽毛球"),
+                "customTags", List.of(" 早八 ", "早八")), 0);
+        var patch = new java.util.HashMap<String,Object>();
+        patch.put("nickname", "甲");
+        patch.put("customTags", null);
+        request(PUT, PROFILE, token, patch, 0);
         String avatar = "https://example.org/a.png";
         request(PUT, PROFILE, token, Map.of("nickname", "同学甲", "avatar", avatar, "role", 1), 0);
         var me = request(GET, PROFILE, token, null, 0);
@@ -206,7 +251,16 @@ class AuthIT {
         var card = request(GET, "/api/users/" + me.required("id").asLong(), student(), null, 0);
         assertEquals("同学甲", card.required("nickname").asText());
         assertEquals(avatar, card.required("avatar").asText());
-        for (String field : new String[]{"email", "password", "passwordHash", "role", "status", "frozenUntil"}) {
+        assertFalse(me.required("reputationDormant").asBoolean());
+        assertEquals(0, me.required("freezeCount").asInt());
+        for (var view : List.of(me, card)) {
+            assertEquals("GOOD", view.required("creditLevel").asText());
+            assertEquals("羽毛球", view.at("/presetTags/0").asText());
+            assertEquals(1, view.required("customTags").size());
+            assertEquals("早八", view.at("/customTags/0").asText());
+        }
+        assertTrue(card.required("recentGatherings").isEmpty());
+        for (String field : new String[]{"email", "password", "passwordHash", "role", "status", "frozenUntil", "creditScore", "freezeCount"}) {
             assertFalse(card.has(field));
         }
         request(GET, "/api/users/9223372036854775807", token, null, 40401);

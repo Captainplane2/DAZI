@@ -4,6 +4,7 @@ USE dageban;
 CREATE TABLE IF NOT EXISTS `user` (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, email VARCHAR(100) NOT NULL, password_hash VARCHAR(64) NOT NULL, nickname VARCHAR(30) NOT NULL, avatar VARCHAR(255) NULL,
  role TINYINT NOT NULL DEFAULT 0, school_code VARCHAR(16) NOT NULL, verify_level TINYINT NOT NULL DEFAULT 1, gender TINYINT NOT NULL DEFAULT 0, credit_score INT NOT NULL DEFAULT 80,
+ preset_tags_json JSON NULL, custom_tags_json JSON NULL, freeze_count INT NOT NULL DEFAULT 0,
  frozen_until DATETIME NULL, status TINYINT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY (id), UNIQUE KEY uk_email (email), KEY idx_role (role), KEY idx_school (school_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -15,6 +16,7 @@ CREATE TABLE IF NOT EXISTS student_verify (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS gathering (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, initiator_id BIGINT UNSIGNED NOT NULL, initiator_school VARCHAR(16) NOT NULL, category VARCHAR(20) NOT NULL, title VARCHAR(30) NOT NULL,
+ preset_tags_json JSON NULL, custom_tags_json JSON NULL,
  description VARCHAR(200) NULL, start_time DATETIME NOT NULL, end_time DATETIME NOT NULL, free_cancel_minutes INT NOT NULL DEFAULT 120, attendance_window_minutes INT NOT NULL DEFAULT 30,
  min_people INT NOT NULL DEFAULT 2, max_people INT NOT NULL DEFAULT 4, current_people INT NOT NULL DEFAULT 1, gender_limit TINYINT NOT NULL DEFAULT 0, school_scope TINYINT NOT NULL DEFAULT 2,
  cost_type TINYINT NOT NULL DEFAULT 1, budget_per_person DECIMAL(8,2) NULL, poi_id VARCHAR(64) NULL, location_name VARCHAR(100) NOT NULL, address VARCHAR(200) NULL,
@@ -23,7 +25,7 @@ CREATE TABLE IF NOT EXISTS gathering (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS gathering_member (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, gathering_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, role TINYINT NOT NULL DEFAULT 2, status TINYINT NOT NULL DEFAULT 1,
- attendance_status TINYINT NOT NULL DEFAULT 0, joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, canceled_at DATETIME NULL, attendance_at DATETIME NULL,
+ attendance_status TINYINT NOT NULL DEFAULT 0, no_show_penalized TINYINT NOT NULL DEFAULT 0, joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, canceled_at DATETIME NULL, attendance_at DATETIME NULL,
  PRIMARY KEY (id), UNIQUE KEY uk_gath_user (gathering_id,user_id), KEY idx_gath_status (gathering_id,status), KEY idx_user_status (user_id,status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS chat_room (
@@ -32,11 +34,13 @@ CREATE TABLE IF NOT EXISTS chat_room (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS chat_message (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, room_id BIGINT UNSIGNED NOT NULL, sender_id BIGINT UNSIGNED NOT NULL, role_tag TINYINT NOT NULL, msg_type TINYINT NOT NULL DEFAULT 1,
+ is_recalled TINYINT NOT NULL DEFAULT 0, recalled_by BIGINT NULL, recalled_at DATETIME NULL,
  content VARCHAR(1000) NOT NULL, extra_json JSON NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY (id), KEY idx_room_id_time (room_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS review (
- id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, gathering_id BIGINT UNSIGNED NOT NULL, from_user_id BIGINT UNSIGNED NOT NULL, to_user_id BIGINT UNSIGNED NOT NULL, rating TINYINT NOT NULL,
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, gathering_id BIGINT UNSIGNED NOT NULL, from_user_id BIGINT UNSIGNED NOT NULL, to_user_id BIGINT UNSIGNED NOT NULL, rating TINYINT NOT NULL COMMENT '成员互评 1 至 5 星',
+ is_absent TINYINT NOT NULL DEFAULT 0,
  tags_json JSON NULL, comment VARCHAR(200) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY (id), UNIQUE KEY uk_gath_from_to (gathering_id,from_user_id,to_user_id), KEY idx_to_user (to_user_id,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -69,4 +73,15 @@ CREATE TABLE IF NOT EXISTS notification (
 CREATE TABLE IF NOT EXISTS sensitive_word (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, word VARCHAR(50) NOT NULL, level TINYINT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY (id), UNIQUE KEY uk_word (word)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS gathering_feedback (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, gathering_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+ overall_score TINYINT NOT NULL, tags_json JSON NULL, tag_match TINYINT NULL, want_again TINYINT NULL,
+ comment VARCHAR(200) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY (id), UNIQUE KEY uk_gath_user (gathering_id,user_id), KEY idx_user_time (user_id,created_at), KEY idx_gath (gathering_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS gathering_block (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT, gathering_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+ created_by BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY (id), UNIQUE KEY uk_gath_block_user (gathering_id,user_id), KEY idx_block_gath (gathering_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

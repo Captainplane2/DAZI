@@ -56,7 +56,7 @@ class AdminGovernanceIT {
         assertEquals(api.id(c),all.at("/records/0/id").asLong());
         var keys = new HashSet<String>();
         all.at("/records/0").fieldNames().forEachRemaining(keys::add);
-        assertEquals(Set.of("id","nickname","avatar","schoolCode","verifyLevel","creditScore","status"),keys);
+        assertEquals(Set.of("id","nickname","avatar","schoolCode","verifyLevel","creditScore","status","creditLevel","freezeCount"),keys);
         for (var row : all.required("records")) assertNotEquals(api.id(admin),row.required("id").asLong());
         String filter = USERS + "?schoolCode=HNU&status=1&size=1";
         var page = api.get(filter,admin);
@@ -165,6 +165,8 @@ class AdminGovernanceIT {
                 if (code==0) assertEquals(word,chat.next("MESSAGE").required("content").asText());
                 else assertEquals(code,control(chat,"ERROR").required("code").asInt());
                 api.call(POST,"/api/reviews",a,review,code);
+                api.call(PUT,"/api/user/profile",a,Map.of("nickname","同学","customTags",List.of(word)),code);
+                api.call(POST,"/api/gatherings/" + done + "/feedback",b,Map.of("overallScore",4,"comment",word),code);
                 api.call(POST,P,a,Map.of("content",word),code);
                 var result = api.call(POST,"/api/reports",b,report,code);
                 if (code==0) dismiss(result.required("id").asLong());

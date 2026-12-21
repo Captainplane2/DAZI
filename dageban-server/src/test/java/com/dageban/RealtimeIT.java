@@ -75,7 +75,8 @@ class RealtimeIT {
             }
             sql.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
             for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room",
-                    "chat_message", "sensitive_word", "notification")) {
+                    "chat_message", "sensitive_word", "notification", "gathering_block", "credit_log",
+                    "review", "report", "gathering_feedback")) {
                 sql.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
             }
         }
@@ -236,6 +237,198 @@ class RealtimeIT {
     }
     private Peer notifyPeer(String token) throws Exception { return connect("notify", token, null, 101); }
     private Peer chat(String id, String token) throws Exception { return connect("chat/" + id, token, null, 101); }
+
+    private void rejected(Peer peer, String type, String content, int expected) throws Exception {
+        peer.send(Map.of("type", type, "content", content, "clientMsgId", "拒绝"));
+        assertEquals(expected, peer.next("ERROR").required("code").asInt());
+    }
+
+    @Test void guestBudgetSurvivesRecallAndSpansRooms() throws Exception {
+        String guest = student("HNU");
+        for (int i = 0; i < 6; i++) {
+            String id = publish(student("HNU"), 3, 2);
+            var peer = chat(id, guest);
+            if (i == 0) {
+                rejected(peer, "IMAGE", "图", 40303);
+                rejected(peer, "LOCATION", "位置", 40303);
+                rejected(peer, "TEXT", "字".repeat(201), 40001);
+            }
+            for (int j = 0; j < 5; j++) {
+                var msg = peer.text("字".repeat(200), 3);
+                if (j == 0) {
+                    request(POST, history(id) + "/" + msg.get("id") + "/recall", guest, null, 0);
+                    assertFalse(peer.next("RECALL").required("data").required("recalledByInitiator").asBoolean());
+                    rejected(peer, "TEXT", "重复", 42901);
+                }
+                now = now.plusSeconds(5);
+            }
+            rejected(peer, "TEXT", "第六条", 42901);
+            peer.close();
+        }
+        var last = chat(publish(student("HNU"), 3, 2), guest);
+        rejected(last, "TEXT", "第三十一条", 42901);
+        now = BASE.plusSeconds(3600);
+        last.text("恢复", 3);
+    }
+
+    @Test void onlyHostCanRecallOthersAfterTwoMinutes() throws Exception {
+        String host = student("HNU"), member = student("HNU"), id = publish(host, 3, 2);
+        request(POST, path(id) + "/join", member, Map.of(), 0);
+        var sender = chat(id, member);
+        var owner = chat(id, host);
+        sender.send(Map.of("type", "LOCATION", "content", "南门", "clientMsgId", "位置", "extra",
+                Map.of("poiId", "A1", "name", "南门", "address", "南门路", "lat", 28.18, "lng", 112.94)));
+        var msg = sender.next("MESSAGE").required("data");
+        owner.next("MESSAGE");
+        String recall = history(id) + "/" + msg.get("id") + "/recall";
+        request(POST, recall, student("HNU"), null, 40303);
+        now = now.plusSeconds(121);
+        request(POST, recall, member, null, 42201);
+        request(POST, recall, host, null, 0);
+        var event = sender.next("RECALL").required("data");
+        assertEquals(event, owner.next("RECALL").required("data"));
+        assertEquals(msg.get("id"), event.required("messageId"));
+        assertTrue(event.required("recalledByInitiator").asBoolean());
+        assertEquals(request(GET, path(id), host, null, 0).get("initiatorId"), event.required("recalledBy"));
+        assertFalse(event.required("recalledAt").isNull());
+        request(POST, recall, host, null, 40902);
+        var row = request(GET, history(id), member, null, 0).get(0);
+        assertTrue(row.required("recalled").asBoolean());
+        assertTrue(row.required("recalledByInitiator").asBoolean());
+        assertTrue(row.required("content").isNull());
+        assertTrue(row.required("extra").isNull());
+        now = BASE.plus(Duration.ofHours(4));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertEquals(4, request(GET, path(id), host, null, 0).required("status").asInt()));
+        var report = request(POST, "/api/reports", member, Map.of("targetType", 2,
+                "targetId", event.get("recalledBy"), "gatheringId", Long.parseLong(id), "reason", "核查撤回记录"), 0);
+        var evidence = request(GET, "/api/admin/reports/" + report.get("id") + "/context", login(ADMIN), null, 0)
+                .required("messages").get(0);
+        assertEquals("南门", evidence.required("content").asText());
+        assertEquals("A1", evidence.at("/extra/poiId").asText());
+        assertTrue(evidence.required("recalled").asBoolean());
+        assertEquals(event.get("recalledBy"), evidence.required("recalledBy"));
+        assertEquals(event.get("recalledAt"), evidence.required("recalledAt"));
+    }
+
+    private void race(String url, String host, Object body, int duplicate) throws Exception {
+        var gate = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Integer> call = () -> {
+                var headers = new HttpHeaders();
+                headers.setBearerAuth(host);
+                gate.await(5, TimeUnit.SECONDS);
+                return http.exchange(url, POST, new HttpEntity<>(body, headers), JsonNode.class)
+                        .getBody().required("code").asInt();
+            };
+            var first = pool.submit(call);
+            var second = pool.submit(call);
+            assertEquals(List.of(0, duplicate), java.util.stream.Stream.of(first.get(10, TimeUnit.SECONDS),
+                    second.get(10, TimeUnit.SECONDS)).sorted().toList());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void recallAcceptsExactTwoMinuteBoundaryAndRejectsOtherRoom() throws Exception {
+        String host = student("HNU"), member = student("HNU"), id = publish(host, 3, 2);
+        request(POST, path(id) + "/join", member, Map.of(), 0);
+        String other = publish(student("HNU"), 3, 2);
+        var peer = chat(id, member);
+        var first = peer.text("两分钟内", 2);
+        now = now.plusSeconds(120);
+        request(POST, history(id) + "/" + first.get("id") + "/recall", member, null, 0);
+        peer.next("RECALL");
+        var second = peer.text("超过边界", 2);
+        now = now.plusSeconds(121);
+        request(POST, history(id) + "/" + second.get("id") + "/recall", member, null, 42201);
+        var otherPeer = chat(other, member);
+        request(POST, history(other) + "/" + first.get("id") + "/recall", member, null, 40303);
+        otherPeer.close();
+    }
+
+    @Test void concurrentModerationCommitsOnceAndCannotRemoveAfterStart() throws Exception {
+        String host = student("HNU"), id = publish(host, 2, 2), member = student("HNU");
+        request(POST, path(id) + "/join", member, Map.of(), 0);
+        var peer = chat(id, member);
+        var notices = notifyPeer(member);
+        var msg = peer.text("集合时间", 2);
+        var target = Map.of("userId", msg.required("senderId"));
+        race(history(id) + "/" + msg.get("id") + "/recall", host, null, 40902);
+        peer.next("RECALL");
+        peer.ping();
+        race(path(id) + "/blocks", host, target, 40904);
+        peer.terminal("ROOM_LOCKED", "BLOCKED");
+        assertEquals(Long.parseLong(id), notices.notice("GATHERING_REMOVED").required("refId").asLong());
+        String replacement = student("HNU");
+        request(POST, path(id) + "/join", replacement, Map.of(), 0);
+        var next = chat(id, replacement).text("已报名", 2);
+        now = BASE.plus(Duration.ofHours(2));
+        request(POST, path(id) + "/blocks", host, Map.of("userId", next.get("senderId")), 40902);
+        request(GET, history(id), replacement, null, 0);
+    }
+
+    @Test void blockDisconnectsEveryTabAndReleasesMemberSeat() throws Exception {
+        for (boolean joined : List.of(false, true)) {
+            String host = student("HNU"), guest = student("CSU"), id = publish(host, 2, 2);
+            String block = path(id) + "/blocks";
+            if (joined) request(POST, path(id) + "/join", guest, Map.of(), 0);
+            var tab = chat(id, guest);
+            var msg = tab.text("保留记录", joined ? 2 : 3);
+            var other = chat(id, guest);
+            var body = Map.of("userId", msg.get("senderId"));
+            request(POST, block, guest, body, 40303);
+            request(POST, block, host, Map.of("userId", request(GET, path(id), host, null, 0).get("initiatorId")), 40001);
+            request(POST, block, host, body, 0);
+            tab.terminal("ROOM_LOCKED", "BLOCKED");
+            other.terminal("ROOM_LOCKED", "BLOCKED");
+            request(POST, block, host, body, 40904);
+            request(GET, history(id), guest, null, 40303);
+            request(POST, path(id) + "/join", guest, Map.of(), 40303);
+            connect("chat/" + id, guest, null, 403);
+            assertEquals(msg.get("id"), request(GET, history(id), host, null, 0).get(0).get("id"));
+            String replacement = student("HNU");
+            chat(id, replacement);
+            request(POST, path(id) + "/join", replacement, Map.of(), 0);
+        }
+    }
+
+    @Test void limitedAndFrozenGuestsCannotConsult() throws Exception {
+        String host = student("HNU"), id = publish(host, 4, 2), admin = login(ADMIN);
+        var uid = request(GET, path(id), host, null, 0).required("initiatorId");
+        var members = List.of(student("HNU"), student("HNU"), student("HNU"));
+        for (String member : members) request(POST, path(id) + "/join", member, Map.of(), 0);
+        now = BASE.plus(Duration.ofHours(4));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertEquals(4, request(GET, path(id), host, null, 0).required("status").asInt()));
+        String next = request(POST, "/api/gatherings", student("HNU"), Map.of("category", "运动", "title", "午后跑步",
+                "locationName", "南门", "startTime", "2030-01-01T15:00:00", "endTime", "2030-01-01T17:00:00",
+                "schoolScope", 2, "maxPeople", 3), 0).required("id").asText();
+        var peer = chat(next, host);
+        for (int i = 0; i < members.size(); i++) {
+            var report = request(POST, "/api/reports", members.get(i), Map.of("targetType", 2, "targetId", uid,
+                    "gatheringId", Long.parseLong(id), "reason", "广告推销"), 0);
+            request(PUT, "/api/admin/reports/" + report.get("id") + "/handle", admin,
+                    Map.of("status", 1, "adminRemark", "已核查", "wrongNoShow", false), 0);
+            if (i >= 1) rejected(peer, "TEXT", "咨询", 40304);
+        }
+    }
+
+    @Test void thirdVoluntaryQuitStartsFullHourCooldown() {
+        String member = student("CSU");
+        for (int i = 0; i < 3; i++) {
+            String id = publish(student("HNU"), 3, 2);
+            request(POST, path(id) + "/join", member, Map.of(), 0);
+            request(POST, path(id) + "/quit", member, null, 0);
+            now = now.plusSeconds(10);
+        }
+        String join = path(publish(student("HNU"), 3, 2)) + "/join";
+        now = BASE.plusSeconds(3619);
+        request(POST, join, member, Map.of(), 42901);
+        now = now.plusSeconds(1);
+        request(POST, join, member, Map.of(), 0);
+    }
 
     @Test void onlyStudentsAndAllowedOriginsCanUpgrade() throws Exception {
         String host = student("HNU"), outsider = student("CSU"), admin = login(ADMIN);

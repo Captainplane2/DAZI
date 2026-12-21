@@ -177,6 +177,16 @@ class FriendPostIT {
         call(GET,F + "?status=2",a,null,40001);
     }
 
+    @Test void recentCardsRespectSchoolScope() {
+        String a = student("HNU",true), b = student("HNU",false), outsider = student("CSU",false);
+        long g = gather(a,1,4,0);
+        call(POST,G + g + "/join",b,Map.of(),0);
+        advance(240,g,a,4);
+        String card = "/api/users/" + id(a);
+        assertEquals(g,get(card,b).at("/recentGatherings/0/id").asLong());
+        assertTrue(get(card,outsider).required("recentGatherings").isEmpty());
+    }
+
     @Test void attendanceAndRestorationBeforeSettlement() {
         String a = student("HNU",true), b = student("HNU",false), outsider = student("HNU",false), admin = login(ADMIN);
         long g = shared(a,b);
@@ -184,14 +194,18 @@ class FriendPostIT {
         call(POST,APPLY,b,apply(a,g),40302);
         call(POST,INVITE,b,invite(a,g),40302);
         call(POST,APPLY,a,body,40303);
-        advance(196,g,a,3);
+        advance(181,g,a,3);
         call(PUT,G + g + "/attendance",a,Map.of("items",List.of(Map.of("userId",id(b),"attendanceStatus",2))),0);
-        advance(44,g,a,4);
+        advance(59,g,a,4);
+        assertTrue(get("/api/users/" + id(b),a).required("recentGatherings").isEmpty());
+        call(POST,G + g + "/feedback",b,Map.of("overallScore",3),40303);
         call(POST,APPLY,a,body,40303);
         call(POST,APPLY,a,apply(outsider,g),40303);
         call(POST,APPLY,a,apply(a,g),40001);
         long report = post("/api/reports",b,Map.of("targetType",2,"targetId",id(a),"gatheringId",g,"reason","误标申诉"));
         call(PUT,"/api/admin/reports/" + report + "/handle",admin,Map.of("status",1,"adminRemark","已核查","wrongNoShow",true),0);
+        assertEquals(g,get("/api/users/" + id(b),a).at("/recentGatherings/0/id").asLong());
+        assertEquals(80,get("/api/user/profile",b).required("creditScore").asInt());
         String status = "/api/admin/users/" + id(b) + "/status";
         call(PUT,status,admin,Map.of("status",2),0);
         call(POST,APPLY,a,body,40303);

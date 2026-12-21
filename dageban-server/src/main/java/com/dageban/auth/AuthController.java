@@ -22,7 +22,12 @@ class AuthController {
 
     private final AuthService auth;
 
-    AuthController(AuthService auth) { this.auth = auth; }
+    private final UserController users;
+
+    AuthController(AuthService auth, UserController users) {
+        this.auth = auth;
+        this.users = users;
+    }
 
     @PostMapping("/email-code")
     ApiResponse<Void> send(@Valid @RequestBody SendCode request) {
@@ -33,7 +38,7 @@ class AuthController {
     @PostMapping("/register")
     ApiResponse<UserController.Profile> register(@Valid @RequestBody Registration request) {
         var account = auth.register(request.email(), request.schoolCode(), request.code(), request.password());
-        return ApiResponse.success(UserController.Profile.from(account));
+        return users.profileResponse(account);
     }
 
     @PostMapping("/login")

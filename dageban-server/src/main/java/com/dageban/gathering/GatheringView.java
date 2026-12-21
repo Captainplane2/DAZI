@@ -3,6 +3,7 @@ package com.dageban.gathering;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 class GatheringView {
     public long id, initiatorId;
@@ -14,6 +15,13 @@ class GatheringView {
     public String poiId, locationName, address;
     public Integer distanceMeters;
     public List<Member> members;
+    public List<String> presetTags, customTags, recommendReasons;
+    public Double recommendScore;
+    public Boolean timeConflict;
+    public String creditLevel;
+    public Object feedbackSummary;
+    @JsonIgnore public int initiatorScore;
+    @JsonIgnore public String presetTagsJson, customTagsJson;
 
     public int getRemainingPeople() { return maxPeople - currentPeople; }
 

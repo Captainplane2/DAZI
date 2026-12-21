@@ -67,7 +67,7 @@ class GatheringIT {
                 return;
             }
             sql.execute("CREATE DATABASE " + SCHEMA + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log", "report")) {
+            for (String table : List.of("user", "student_verify", "gathering", "gathering_member", "chat_room", "sensitive_word", "notification", "credit_log", "report", "review", "gathering_block", "gathering_feedback")) {
                 sql.execute("CREATE TABLE " + SCHEMA + ".`" + table + "` LIKE `" + table + "`");
             }
         }
@@ -342,7 +342,7 @@ class GatheringIT {
 
     @Test
     void defaultsAttendanceByActivityAndCoordinatesBySchool() {
-        Map.of("运动", 60, "桌游", 60, "出游", 90, "其他", 90, "自习", 30).forEach((category, minutes) -> {
+        Map.of("运动", 30, "桌游", 30, "出游", 90, "其他", 90, "自习", 15, "约饭", 15).forEach((category, minutes) -> {
             var result = request(POST, PATH, student("HUNNU"), draft(category), 0);
             assertEquals(minutes, result.required("attendanceWindowMinutes").asInt(), category);
             assertEquals(28.1897, result.required("lat").asDouble());
@@ -470,7 +470,7 @@ class GatheringIT {
     }
 
     @Test
-    void attendanceLocksResultsAndChargesNoShowOnce() {
+    void symmetricAttendanceCanBeRevisedAndChargesNoShowOnceAtSettlement() {
         now = Instant.parse("2030-01-01T06:00:00Z");
         String host = student("HNU"), guest = student("HNU"), other = student("HNU");
         var draft = draft("自习");
@@ -485,31 +485,49 @@ class GatheringIT {
         var absent = Map.of("items", List.of(mark(id, 2)));
         request(PUT, url, host, absent, 42201);
         var start = java.time.LocalDateTime.parse(view.required("startTime").asText()).atZone(clock.getZone()).toInstant();
-        now = start.plusSeconds(899);
+        var here = Map.of("items", List.of(mark(present, 1)));
+        now = start.minusSeconds(901);
+        request(PUT, url, host, here, 42201);
+        now = now.plusSeconds(1);
+        request(PUT, url, host, absent, 42201);
+        request(PUT, url, host, here, 0);
+        request(POST, path + "/quit", other, null, 0);
+        var rejoined = request(POST, path + "/join", other, null, 0);
+        assertEquals(0, rejoined.at("/members/2/attendanceStatus").asInt(-1));
+        assertFalse(rejoined.at("/members/2").hasNonNull("attendanceAt"));
+        now = start;
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertEquals(3, request(GET, path, host, null, 0).required("status").asInt()));
         request(PUT, url, guest, absent, 40303);
-        request(PUT, url, host, absent, 42201);
+        request(PUT, url, host, absent, 0);
         request(PUT, url, host, Map.of("items", List.of()), 40001);
         request(PUT, url, host, Map.of("items", List.of(mark(id, 3))), 40001);
         request(PUT, url, host, Map.of("items", List.of(mark(id, 1), mark(id, 1))), 40001);
-        request(PUT, url, host, Map.of("items", List.of(mark(present, 1))), 0);
-        now = now.plusSeconds(1);
+        request(PUT, url, host, here, 0);
+        now = start.plusSeconds(899);
         request(PUT, url, host, Map.of("items", List.of(mark(id, 2), mark(Long.MAX_VALUE, 1))), 40303);
-        request(PUT, url, host, Map.of("items", List.of(mark(id, 2), mark(present, 2))), 40902);
+        request(PUT, url, host, Map.of("items", List.of(mark(id, 1), mark(present, 2))), 0);
+        request(PUT, url, host, here, 0);
         request(PUT, url, host, absent, 0);
-        request(PUT, url, host, absent, 40902);
         var members = request(GET, path, host, null, 0).required("members");
         assertEquals(2, members.get(1).required("attendanceStatus").asInt());
         assertEquals(1, members.get(2).required("attendanceStatus").asInt());
         assertFalse(request(GET, path, other, null, 0).required("members").get(1).hasNonNull("attendanceStatus"));
-        now = start.plus(Duration.ofMinutes(30));
+        now = start.plus(Duration.ofMinutes(15));
         request(PUT, url, host, absent, 42201);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             var archived = request(GET, path, host, null, 0).required("members");
             assertEquals(1, archived.get(0).required("attendanceStatus").asInt());
             assertEquals(2, archived.get(1).required("attendanceStatus").asInt());
         });
-        assertEquals(70, request(GET, "/api/user/profile", guest, null, 0).required("creditScore").asInt());
+        String email = request(GET, "/api/user/profile", guest, null, 0).required("email").asText();
+        now = start.plus(Duration.ofMinutes(90)).plus(Duration.ofHours(24)).minusSeconds(1);
+        guest = login(email);
+        assertEquals(80, request(GET, "/api/user/profile", guest, null, 0).required("creditScore").asInt());
+        assertTrue(request(GET, "/api/credit/logs", guest, null, 0).required("records").isEmpty());
+        assertFalse(request(GET, "/api/notifications", guest, null, 0).findValuesAsText("type").contains("ATTENDANCE_PENALTY"));
+        now = now.plusSeconds(1);
+        String settled = guest;
+        await().untilAsserted(() -> assertEquals(70, request(GET, "/api/user/profile", settled, null, 0).required("creditScore").asInt()));
         var notices = request(GET, "/api/notifications", guest, null, 0);
         assertEquals(1, notices.required("records").findValuesAsText("type").stream().filter("ATTENDANCE_PENALTY"::equals).count());
         var records = request(GET, "/api/credit/logs", guest, null, 0).required("records");
@@ -627,7 +645,10 @@ class GatheringIT {
         assertEquals(1, detail.required("roomStatus").asInt());
         assertEquals(3, detail.required("remainingPeople").asInt());
         assertEquals(120, detail.required("freeCancelMinutes").asInt());
-        assertEquals(30, detail.required("attendanceWindowMinutes").asInt());
+        assertEquals(15, detail.required("attendanceWindowMinutes").asInt());
+        assertTrue(detail.required("feedbackSummary").required("avgScore").isNull());
+        assertEquals("GOOD", detail.required("creditLevel").asText());
+        assertFalse(detail.has("initiatorScore"));
         assertEquals("HNU", detail.required("initiatorSchool").asText());
         assertEquals(28.1802, detail.required("lat").asDouble());
         assertEquals(112.9445, detail.required("lng").asDouble());

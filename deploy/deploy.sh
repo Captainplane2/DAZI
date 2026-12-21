@@ -24,9 +24,13 @@ while IFS='=' read -r key value || [[ -n $key ]]; do
 done < /etc/dageban/site.env
 [[ $SITE_DOMAIN =~ ^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$ && $SITE_DOMAIN != *.example ]]
 [[ $AMAP_SECURITY_JS_CODE =~ ^[A-Za-z0-9_-]{16,128}$ && $APK_CERT_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
-python3 - /etc/dageban/.env <<'PY'
+python3 - /etc/dageban/.env "$SITE_DOMAIN" <<'PY'
 import sys
 values = dict(line.strip().split('=',1) for line in open(sys.argv[1]) if '=' in line and not line.startswith('#'))
+if values.get('SITE_DOMAIN') != sys.argv[2]: sys.exit('服务与站点的 SITE_DOMAIN 不一致')
+origins = {s.strip() for s in values.get('WS_ALLOWED_ORIGINS', '').split(',')}
+if origins != {'https://'+sys.argv[2], 'https://localhost', 'capacitor://localhost'}:
+    sys.exit('WS_ALLOWED_ORIGINS 必须仅包含生产站点和两个 Android 来源')
 for key in 'DB_USERNAME DB_PASSWORD JWT_SECRET VERIFY_AES_KEY VERIFY_HASH_SALT SMTP_HOST SMTP_USERNAME SMTP_PASSWORD WS_ALLOWED_ORIGINS'.split():
     if not values.get(key) or '.example' in values[key]: sys.exit('未配置：'+key)
 if any(len(values[k]) < 32 for k in ('JWT_SECRET','VERIFY_AES_KEY','VERIFY_HASH_SALT')): sys.exit('密钥过短')

@@ -32,7 +32,7 @@ case ${1:-dump} in
         echo "仅供核对，演练库：$db"
         gzip -dc db.sql.gz | mysql "${client[@]}" --binary-mode "$db"
         count=$(mysql "${client[@]}" -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db' AND engine='InnoDB'" | tr -d '\r')
-        [[ $count == 13 ]]
+        [[ $count == 15 ]]
         mysql "${client[@]}" "$db" -e 'SELECT (SELECT COUNT(*) FROM `user`) users,(SELECT COUNT(*) FROM gathering) gatherings,(SELECT COUNT(*) FROM post) posts'
         ;;
     *) echo '用法：backup.sh dump | verify 备份目录' >&2; exit 2 ;;

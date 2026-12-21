@@ -8,7 +8,7 @@ public enum ErrorCode {
     BANNED(40301, "账号已被封禁"),
     LEVEL_REQUIRED(40302, "需要先完成 Lv2 学籍核验"),
     FORBIDDEN(40303, "权限不足或越权"),
-    CREDIT_RESTRICTED(40304, "信用分受限或处于冻结期"),
+    CREDIT_RESTRICTED(40304, "信誉分受限或处于冻结期"),
     NOT_FOUND(40401, "目标资源不存在"),
     TIME_CONFLICT(40901, "报名时间重叠"),
     INVALID_STATE(40902, "组局已满员、已开始或状态不允许当前操作"),

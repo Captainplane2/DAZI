@@ -98,24 +98,52 @@ class ReviewReportIT {
         String host = student(), outsider = student();
         String[] guests = {student(), student(), student(), student()};
         long g = gather(host, guests), uid = id(host);
-        var good = Map.of("gatheringId", g, "toUserId", uid, "rating", 1);
+        var good = Map.of("gatheringId", g, "toUserId", uid, "rating", 5);
         call(POST, R, guests[0], good, 42201);
         advance(120, g, host, 4);
         call(POST, R, outsider, good, 40303);
         call(POST, R, host, good, 40001);
         Arrays.stream(guests).parallel().forEach(user -> call(POST, R, user, good, 0));
         call(POST, R, guests[0], good, 40904);
-        assertEquals(83, score(host));
-        assertEquals(4, get("/api/users/" + uid + "/reviews?size=1", outsider).required("total").asInt());
+        assertEquals(80, score(host));
+        String reviews = "/api/users/" + uid + "/reviews?size=1";
+        assertEquals(0, get(reviews, outsider).required("total").asInt());
         long late = id(guests[0]);
         call(POST, R, host, Map.of("gatheringId", g, "toUserId", late, "rating", 3, "tags", List.of("迟到")), 0);
         assertEquals(80, score(guests[0]));
         String card = "/api/users/" + late;
-        assertEquals(1, get(card, outsider).at("/tagCounts/迟到").asInt());
-        assertEquals("迟到", get(card + "/reviews", host).at("/records/0/tags/0").asText());
-        String email = get("/api/user/profile", guests[1]).required("email").asText();
-        now = now.plus(Duration.ofHours(48)).plusSeconds(1);
-        call(POST, R, login(email), Map.of("gatheringId", g, "toUserId", late, "rating", 2), 42201);
+        assertTrue(get(card, outsider).required("tagCounts").isEmpty());
+        String feedback = G + g + "/feedback";
+        var body = Map.of("overallScore",5,"tags",List.of("组织给力"),"tagMatch",1,"wantAgain",1);
+        call(POST, feedback, host, body, 40303);
+        call(POST, feedback, outsider, body, 40303);
+        call(POST, feedback, guests[0], Map.of("overallScore",6), 40001);
+        call(POST, feedback, guests[0], body, 0);
+        call(POST, feedback, guests[0], body, 40904);
+        assertEquals(0, get(feedback, host).required("total").asInt());
+        String owner = email(host), member = email(guests[1]);
+        now = now.plus(Duration.ofHours(24));
+        String fresh = login(owner), viewer = login(member);
+        call(POST, R, viewer, Map.of("gatheringId", g, "toUserId", late, "rating", 2), 42201);
+        call(POST, feedback, viewer, body, 42201);
+        await().untilAsserted(() -> assertEquals(85, score(fresh)));
+        var published = get(reviews, viewer);
+        assertEquals(4, published.required("total").asInt());
+        assertEquals(5, published.at("/records/0/rating").asInt());
+        assertFalse(published.at("/records/0").has("fromUserId"));
+        assertEquals(1, get(card, viewer).at("/tagCounts/迟到").asInt());
+        assertEquals("迟到", get(card + "/reviews", fresh).at("/records/0/tags/0").asText());
+        var activity = get(feedback, fresh);
+        assertEquals(1, activity.required("total").asInt());
+        assertEquals(5, activity.at("/records/0/overallScore").asInt());
+        assertFalse(activity.at("/records/0").has("userId"));
+        var recent = get(card, viewer).at("/recentGatherings/0");
+        assertEquals("EXCELLENT", recent.required("feedbackGrade").asText());
+        assertFalse(recent.has("locationName") || recent.has("members"));
+    }
+
+    String email(String token) {
+        return get("/api/user/profile", token).required("email").asText();
     }
 
     Map<String,Object> claim(long g, long host) {
@@ -180,22 +208,53 @@ class ReviewReportIT {
     }
 
     @Test
+    void absenceRequiresStrictMajorityAndDoesNotStackWithHostMark() {
+        String host = student(), a = student(), b = student(), c = student();
+        long g = gather(host, a, b, c);
+        advance(60, g, host, 3);
+        call(PUT, G + g + "/attendance", host, Map.of("items", List.of(Map.of("userId", id(a), "attendanceStatus", 2))), 0);
+        advance(60, g, host, 4);
+        for (String voter : List.of(b, c)) {
+            for (String target : List.of(host, a)) {
+                call(POST, R, voter, Map.of("gatheringId", g, "toUserId", id(target), "rating", 1, "absent", true), 0);
+            }
+        }
+        call(POST, R, host, Map.of("gatheringId", g, "toUserId", id(b), "rating", 1, "absent", true), 0);
+        String owner = email(host), marked = email(a), minority = email(b);
+        now = now.plus(Duration.ofHours(24));
+        String fresh = login(owner);
+        await().untilAsserted(() -> assertEquals(70, score(fresh)));
+        assertEquals(70, score(login(marked)));
+        assertEquals(82, score(login(minority)));
+        assertEquals(2, get(G + g, fresh).at("/members/0/attendanceStatus").asInt());
+    }
+
+    @Test
     void onlyExplicitMislabelRefundsOnce() {
         String host = student(), admin = login(ADMIN), a = student(), b = student();
         long g = gather(host, a, b);
-        advance(76, g, host, 3);
+        advance(61, g, host, 3);
         call(PUT, G + g + "/attendance", host, Map.of("items", List.of(Map.of("userId",id(a),"attendanceStatus",2),
                 Map.of("userId",id(b),"attendanceStatus",2))), 0);
-        assertEquals(70, score(a));
+        assertEquals(80, score(a));
+        advance(59, g, host, 4);
         var claim = claim(g, id(host));
         String path = A + "/" + file(a, claim) + "/handle";
         call(PUT, path, admin, decision(true), 0);
         call(PUT, path, admin, decision(true), 40902);
-        call(PUT, A + "/" + file(b, claim) + "/handle", admin, decision(false), 0);
+        String after = A + "/" + file(b, claim) + "/handle";
         assertEquals(80, score(a));
-        assertEquals(70, score(b));
+        assertEquals(80, score(b));
         assertEquals(1, get(G + g, host).at("/members/1/attendanceStatus").asInt());
-        assertEquals("REPORT_REFUND", get("/api/credit/logs", a).at("/records/0/reasonType").asText());
+        String ea = email(a), eb = email(b);
+        now = now.plus(Duration.ofHours(24));
+        String restored = login(ea), penalized = login(eb);
+        await().untilAsserted(() -> assertEquals(70, score(penalized)));
+        assertEquals(82, score(restored));
+        assertFalse(get("/api/credit/logs", restored).findValuesAsText("reasonType").contains("REPORT_REFUND"));
+        call(PUT, after, login(ADMIN), decision(true), 0);
+        assertEquals(80, score(penalized));
+        assertEquals("REPORT_REFUND", get("/api/credit/logs", penalized).at("/records/0/reasonType").asText());
     }
 
     @Test
@@ -219,7 +278,7 @@ class ReviewReportIT {
         now = now.plus(Duration.ofHours(48));
         String fresh = login(email);
         await().untilAsserted(() -> assertEquals(11, get("/api/credit/logs", fresh).required("total").asInt()));
-        assertEquals(100, score(fresh));
-        assertEquals(0, get("/api/credit/logs", fresh).at("/records/0/changeVal").asInt());
+        assertEquals(101, score(fresh));
+        assertEquals("EXCELLENT", get("/api/user/profile", fresh).required("creditLevel").asText());
     }
 }

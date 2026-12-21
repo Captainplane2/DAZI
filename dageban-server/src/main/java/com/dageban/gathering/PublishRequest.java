@@ -13,13 +13,15 @@ record PublishRequest(@NotBlank @Size(max = 20) String category, @NotBlank @Size
                       @Min(1) @Max(4) Integer costType, @PositiveOrZero @Digits(integer = 6, fraction = 2) BigDecimal budgetPerPerson,
                       @Size(max = 64) String poiId, @NotBlank @Size(max = 100) String locationName,
                       @Size(max = 200) String address, @DecimalMin("28.13") @DecimalMax("28.22") BigDecimal lat,
-                      @DecimalMin("112.90") @DecimalMax("112.98") BigDecimal lng) {
+                      @DecimalMin("112.90") @DecimalMax("112.98") BigDecimal lng,
+                      java.util.List<String> presetTags, java.util.List<String> customTags) {
     PublishRequest {
         if (freeCancelMinutes == null) freeCancelMinutes = 120;
         if (attendanceWindowMinutes == null && category != null) {
             attendanceWindowMinutes = switch (category) {
-                case "约饭", "自习" -> 30;
-                case "运动", "桌游" -> 60;
+                case "约饭" -> 15;
+                case "自习" -> 15;
+                case "运动", "桌游" -> 30;
                 default -> 90;
             };
         }

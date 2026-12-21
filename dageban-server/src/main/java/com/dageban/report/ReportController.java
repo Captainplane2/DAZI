@@ -132,7 +132,8 @@ public class ReportController {
                 """,g);
         var messages = db.queryForList("""
                 SELECT c.id,c.room_id AS roomId,c.sender_id AS senderId,u.nickname AS senderNickname,u.avatar AS senderAvatar,
-                       c.role_tag AS roleTag,c.msg_type AS msgType,c.content,c.extra_json AS extra,c.created_at AS createdAt
+                       c.role_tag AS roleTag,c.msg_type AS msgType,c.content,c.extra_json AS extra,c.created_at AS createdAt,
+                       c.is_recalled AS recalled,c.recalled_by AS recalledBy,c.recalled_at AS recalledAt
                 FROM chat_room r JOIN chat_message c ON c.room_id=r.id LEFT JOIN `user` u ON u.id=c.sender_id
                 WHERE r.gathering_id=? ORDER BY c.id
                 """,g);
@@ -144,7 +145,7 @@ public class ReportController {
         long g = report.gatheringId(), user = report.reporterId();
         if (host != report.targetId()) throw new BusinessException(INVALID_STATE);
         int changed = db.update("""
-                UPDATE gathering_member SET attendance_status=1,attendance_at=?
+                UPDATE gathering_member SET attendance_status=1,attendance_at=?,no_show_penalized=0
                 WHERE gathering_id=? AND user_id=? AND status=1 AND role=2 AND attendance_status=2
                 """,now,g,user);
         if (changed != 1) throw new BusinessException(INVALID_STATE);
@@ -152,7 +153,7 @@ public class ReportController {
                 SELECT CASE WHEN COUNT(*)=1 AND MIN(reason_type)='NO_SHOW' THEN -MIN(change_val) ELSE 0 END
                 FROM credit_log WHERE user_id=? AND ref_gathering_id=? AND reason_type IN ('NO_SHOW','REPORT_REFUND')
                 """,Integer.class,user,g);
-        if (amount <= 0 || amount > 10) throw new BusinessException(INVALID_STATE);
+        if (amount < 0 || amount > 10) throw new BusinessException(INVALID_STATE);
         return amount;
     }
 
